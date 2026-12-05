@@ -1,3 +1,5 @@
+<p align="center"><img src="ui/logo.png" width="120" height="120" alt="Purge logo"></p>
+
 # Purge
 
 **Uninstall it. Leave nothing behind.**
@@ -5,6 +7,10 @@
 Purge is a modern Windows uninstaller. It removes a program the normal way, then scans your whole PC for everything the program left behind and lets you review and delete it. Nothing is removed until you confirm.
 
 It runs locally on your PC in its own app window. No account, no cloud.
+
+**Website:** open `site/index.html` in a browser (or publish the `site` folder with GitHub Pages).
+
+> **Windows only.** Purge works with the Windows registry, services, drivers, Windows Updates and Microsoft Store apps. macOS and Linux have none of those, so a Mac or Linux version with the same features is not possible. `build-mac.sh` builds a small Mac app that opens and explains this clearly instead of crashing.
 
 ---
 
@@ -97,23 +103,40 @@ Purge changes system settings, so use it carefully and read each list before you
 
 ## Build from source
 
-You need Windows and Python installed.
+### Windows (makes `Purge.exe`)
+
+You need Windows and Python 3.10+ installed.
 
 1. Download or clone this repository.
-2. Make sure these are in the main folder: `purge.py`, `build.bat`, `extras.py`, `version.txt`, `purge.ico`, and the `ui` folder (it contains `index.html`).
-3. Delete the old `build` and `dist` folders if they exist.
-4. Double-click `build.bat` and wait for it to finish.
-5. Your app is in the new `dist` folder.
+2. Delete the old `build` and `dist` folders if they exist.
+3. Double-click `build.bat` and wait for it to finish.
+4. Your app is in the new `dist` folder (`dist\Purge\Purge.exe` for the fast folder build, or `dist\Purge.exe` for the single-file build).
+
+The build script asks two questions (with 10-second defaults): folder vs single file, and whether the exe asks for administrator rights at launch. If `pywebview` cannot be installed, the build still works — Purge just opens in your browser instead of its own window.
+
+To test without building, run `python purge.py` directly. Add `--browser` to force the browser window, or `--no-elevate` to skip the administrator prompt.
+
+### macOS (explains Windows-only)
+
+Purge cannot run on macOS (see above). `build-mac.sh` builds a small Mac app (`dist/Purge.app`) that opens and explains that clearly:
+
+```sh
+chmod +x build-mac.sh
+./build-mac.sh
+```
 
 ### Project layout
 
 ```
 purge.py        Backend: scanning, uninstalling, registry, settings
 ui/index.html   The whole interface (HTML, CSS and JavaScript in one file)
+ui/logo.png     App logo (also used as the favicon)
 extras.py       Helper used by the build to include optional window packages
-build.bat       One-click build script
+build.bat       One-click Windows build script
+build-mac.sh    macOS build (Windows-only message app)
 version.txt     Version info for the exe
 purge.ico       App icon
+site/index.html Landing page
 ```
 
 ---
@@ -125,6 +148,9 @@ No. It scans and cleans your PC locally.
 
 **Why does it ask for administrator rights?**
 Removing services, drivers, scheduled tasks and protected registry keys needs them. Without admin, those items would be skipped.
+
+**Does Purge work on Mac or Linux?**
+No. Purge is Windows-only because it works with the Windows registry, services, drivers, Windows Updates and Microsoft Store apps. macOS and Linux have none of those, so a version with the same features is not possible there. On Mac, `build-mac.sh` makes an app that explains this.
 
 **Something is still left after cleaning.**
 Items in use or protected by Windows are left alone. Close the program, restart Windows, and scan again. For stubborn leftovers, use **Force Uninstall**.
