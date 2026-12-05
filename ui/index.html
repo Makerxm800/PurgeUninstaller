@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en" data-theme="__THEME__" data-accent="__ACCENT__" data-motion="__MOTION__">
+<head>
+<meta charset="utf-8">
+<title>Purge — Software Uninstaller</title>
+<link rel="icon" href="/favicon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* ===== themes: one complete variable set each; the gallery previews read these same variables ===== */
+:root,[data-theme="midnight"]{--bg:#080809;--panel:#0d0d0f;--card:#131316;--card2:#18181d;--line:#23232a;--text:#f2f2f7;--mut:#9898a4;--a1:#f0385a;--a2:#f2603f;--hover:#16161a;--hover2:#1d1d23;--pop:#0f0f12f2;--bd2:#31313a;--sw:#2c2c35;--chk:#3a3a45;--toastbg:#151519;--thumb:#2e2e38;--thumb2:#434351;--dot:#3a3a45;--shade:#00000099;--ov:#050506d0;--kbbg:#321118;--kbbd:#651b29;--kbfg:#f9b3c0;--ok:#34d399;--bad:#ff5d73;--warn:#f5b942;color-scheme:dark}
+[data-theme="aurora"]{--bg:#070b09;--panel:#0a110f;--card:#101916;--card2:#14211d;--line:#1d2f29;--text:#f2f7f6;--mut:#92aaa2;--a1:#059669;--a2:#0891b2;--hover:#121e1a;--hover2:#182822;--pop:#0d1512f2;--bd2:#29423a;--sw:#253c34;--chk:#304f45;--toastbg:#111c19;--thumb:#273f37;--thumb2:#385c50;--dot:#304f45;--shade:#00000099;--ov:#040606d0;--kbbg:#07241a;--kbbd:#06432f;--kbfg:#a0d7c6;--ok:#34d399;--bad:#ff5d73;--warn:#f5b942;color-scheme:dark}
+[data-theme="ocean"]{--bg:#06080c;--panel:#090d12;--card:#0d131b;--card2:#121824;--line:#192333;--text:#f2f4f7;--mut:#8e9aaf;--a1:#2563eb;--a2:#0891b2;--hover:#101620;--hover2:#151d2b;--pop:#0b0f16f2;--bd2:#233148;--sw:#202c41;--chk:#2a3a55;--toastbg:#0f151f;--thumb:#222e44;--thumb2:#314363;--dot:#2a3a55;--shade:#00000099;--ov:#030507d0;--kbbg:#0c1834;--kbbd:#122c65;--kbfg:#acc4f7;--ok:#34d399;--bad:#ff5d73;--warn:#f5b942;color-scheme:dark}
+[data-theme="violet"]{--bg:#08060b;--panel:#0d0a11;--card:#130f1a;--card2:#191422;--line:#241c30;--text:#f4f2f7;--mut:#9b92ab;--a1:#8b5cf6;--a2:#c026d3;--hover:#17121f;--hover2:#1e1828;--pop:#0f0c15f2;--bd2:#322843;--sw:#2d243d;--chk:#3b2f50;--toastbg:#15111d;--thumb:#2f2640;--thumb2:#45375d;--dot:#3b2f50;--shade:#00000099;--ov:#050406d0;--kbbg:#201535;--kbbd:#3c2869;--kbfg:#d3c1fc;--ok:#34d399;--bad:#ff5d73;--warn:#f5b942;color-scheme:dark}
+[data-theme="ember"]{--bg:#0b0807;--panel:#110d0a;--card:#191310;--card2:#211914;--line:#2f241d;--text:#f7f4f2;--mut:#aa9c92;--a1:#ea580c;--a2:#d97706;--hover:#1e1712;--hover2:#281e18;--pop:#15100df2;--bd2:#423329;--sw:#3c2e25;--chk:#4f3d30;--toastbg:#1c1611;--thumb:#3f3127;--thumb2:#5c4638;--dot:#4f3d30;--shade:#00000099;--ov:#060504d0;--kbbg:#331608;--kbbd:#642809;--kbfg:#f7c0a3;--ok:#34d399;--bad:#ff5d73;--warn:#f5b942;color-scheme:dark}
+[data-theme="light"]{--bg:#f2f3f8;--panel:#ffffff;--card:#ffffff;--card2:#ebedf4;--line:#dbdfeb;--text:#121521;--mut:#5b6071;--a1:#e11d48;--a2:#ea580c;--hover:#eff0f6;--hover2:#e5e8f0;--pop:#fffffff5;--bd2:#c4cade;--sw:#c4cade;--chk:#b4bcd5;--toastbg:#ffffff;--thumb:#c4cade;--thumb2:#a4adcc;--dot:#b4bcd5;--shade:#1f284730;--ov:#12182b99;--kbbg:#fbe4e9;--kbbd:#f6bbc8;--kbfg:#92132f;--ok:#047857;--bad:#be123c;--warn:#b45309;color-scheme:light}
+[data-theme="paper"]{--bg:#f9f5f1;--panel:#fdfbf9;--card:#fefdfc;--card2:#f6f0ea;--line:#eee4d8;--text:#211b12;--mut:#6d6050;--a1:#b45309;--a2:#c2410c;--hover:#f7f3ed;--hover2:#f2ece3;--pop:#fdfbf9f5;--bd2:#e3d3c0;--sw:#e3d3c0;--chk:#dbc7ae;--toastbg:#fdfbf9;--thumb:#e3d3c0;--thumb2:#d3bb9c;--dot:#dbc7ae;--shade:#47361f30;--ov:#2b201299;--kbbg:#f6eae1;--kbbd:#e8cbb5;--kbfg:#753606;--ok:#047857;--bad:#be123c;--warn:#b45309;color-scheme:light}
+:root,[data-theme]{--grad:linear-gradient(135deg,var(--a1),var(--a2));--font:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;overflow:hidden;user-select:none}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:transparent;border-radius:9px}
+*:hover::-webkit-scrollbar-thumb{background:var(--thumb)}::-webkit-scrollbar-thumb:hover{background:var(--thumb2)}::-webkit-scrollbar-track{background:transparent}
+.app{display:grid;grid-template-columns:248px 1fr;height:100%}
+aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:20px 14px;overflow-y:auto}
+.brand{display:flex;gap:12px;align-items:center;padding:4px 8px 22px}
+.brand img{width:42px;height:42px;border-radius:12px;box-shadow:0 6px 24px color-mix(in srgb,var(--a1) 33%,transparent)}
+.brand b{font-size:19px;font-weight:800;letter-spacing:.08em;display:block}
+.brand small{color:var(--mut);font-size:11px}
+nav{display:flex;flex-direction:column;gap:4px}
+nav button,.sidebtn{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;color:var(--mut);font-weight:600;text-align:left;transition:.15s}
+nav button:hover,.sidebtn:hover{background:var(--card);color:var(--text)}
+nav button.on{background:linear-gradient(90deg,color-mix(in srgb,var(--a1) 13%,transparent),color-mix(in srgb,var(--a1) 3%,transparent));color:var(--text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--a1) 20%,transparent)}
+nav button.on svg{color:var(--a1)}
+nav i{margin-left:auto;font-style:normal;font-size:11px;background:var(--card2);padding:2px 8px;border-radius:99px}
+.sp{flex:1}
+.pill{display:flex;gap:8px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--card);font-size:12px;color:var(--mut);margin-bottom:8px}
+.pill b{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.pill.no b{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+main{position:relative;overflow:auto;padding:32px 40px 110px;background:radial-gradient(900px 380px at 70% -120px,color-mix(in srgb,var(--a1) 11%,transparent),transparent)}
+.page{display:none;animation:in .25s}.page.on{display:block}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1}}
+h1{font-size:46px;line-height:1.04;font-weight:850;letter-spacing:-.035em}
+h1 em{font-style:normal;background:var(--grad);-webkit-background-clip:text;color:transparent}
+h2{font-size:24px;font-weight:800;letter-spacing:-.02em}
+.sub{color:var(--mut);margin:12px 0 22px;font-size:15px;max-width:560px;line-height:1.5}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;font-weight:700;background:var(--card2);border:1px solid var(--line);transition:background .15s,transform .12s cubic-bezier(.2,.8,.2,1),box-shadow .15s}
+.btn:hover{background:var(--hover2);transform:translateY(-1px)}
+.btn:active{transform:translateY(0) scale(.96);transition-duration:.06s}
+.btn.pri{background:var(--grad);border:0;color:#fff;box-shadow:0 8px 28px color-mix(in srgb,var(--a1) 33%,transparent)}
+.btn.pri:hover{filter:brightness(1.1);box-shadow:0 10px 34px color-mix(in srgb,var(--a1) 47%,transparent);transform:translateY(-1px) scale(1.01)}
+.btn.bad{background:color-mix(in srgb,var(--bad) 13%,transparent);color:color-mix(in srgb,var(--bad) 72%,var(--text));border-color:color-mix(in srgb,var(--bad) 30%,transparent)}
+.btn.bad:hover{background:color-mix(in srgb,var(--bad) 22%,transparent)}
+.btn:disabled,.btn.off{opacity:.4;pointer-events:none}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:28px 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px}
+.stat b{display:block;font-size:30px;font-weight:800;letter-spacing:-.03em}
+.stat span{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.card h3{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.08em;margin-bottom:14px}
+.bar{display:grid;grid-template-columns:200px 1fr 70px;gap:12px;align-items:center;margin:11px 0;font-size:13px}
+.bar span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar div{height:8px;border-radius:9px;background:var(--card2);overflow:hidden}.bar div i{display:block;height:100%;background:var(--grad);border-radius:9px}
+.bar span:last-child{color:var(--mut);text-align:right}
+.mini{display:flex;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--line);cursor:pointer;transition:transform .12s,opacity .12s}.mini:first-of-type{border-top:0}.mini:hover{transform:translateX(3px)}.mini:active{opacity:.6}
+.mini small{margin-left:auto;color:var(--mut)}
+.tools{display:flex;gap:10px;align-items:center;margin:18px 0 14px;flex-wrap:wrap}
+.search{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 14px;width:310px}
+.search:focus-within{border-color:color-mix(in srgb,var(--a1) 53%,transparent)}
+.search input{background:none;border:0;outline:0;color:var(--text);font:inherit;padding:11px 0;width:100%;user-select:text}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:8px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--mut);font-weight:600;font-size:12px;transition:transform .12s,background .12s,color .12s}
+.chip:hover{color:var(--text);transform:translateY(-1px)}.chip:active{transform:scale(.95)}.chip.on{background:var(--grad);color:#fff;border-color:transparent}
+.list{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.grid{display:grid;grid-template-columns:36px 44px minmax(0,1fr) 110px 90px 130px 64px;gap:12px;align-items:center;padding:0 18px}
+.head{height:42px;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:700;background:var(--card2)}
+.head span{cursor:pointer}.head span:hover{color:var(--text)}
+.row{height:60px;border-top:1px solid var(--line);cursor:pointer;transition:background .12s,transform .12s}
+.row:hover{background:var(--hover)}.row:active{transform:scale(.997)}.row.sel{background:color-mix(in srgb,var(--a1) 7%,transparent)}
+.chk{width:20px;height:20px;border-radius:6px;border:2px solid var(--chk);display:grid;place-items:center;color:#fff;transition:transform .15s cubic-bezier(.34,1.56,.64,1),background .12s,border-color .12s}
+.chk.on{background:var(--grad);border-color:transparent;transform:scale(1.08)}.chk svg{width:13px;height:13px;stroke-width:3.5}
+.av{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:16px;background:linear-gradient(135deg,hsl(var(--h) 80% 55%),hsl(calc(var(--h) + 40) 80% 38%));position:relative;overflow:hidden;flex:none}
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:6px;background:linear-gradient(145deg,#fbfbfd,#dfe0e8)}
+.nm{min-width:0}.nm b,.nm small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nm b{font-weight:650}.nm small{color:var(--mut);font-size:12px;margin-top:2px}
+.c{color:var(--mut);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:11px;font-weight:700;color:var(--mut);background:var(--card2);padding:4px 8px;border-radius:7px;text-align:center}
+.empty{padding:60px;text-align:center;color:var(--mut)}
+#selbar,#selbar2{position:fixed;left:calc(248px + 50%);bottom:26px;transform:translate(-50%,160%);transition:.25s;background:var(--pop);backdrop-filter:blur(14px);border:1px solid var(--bd2);border-radius:18px;padding:12px 14px 12px 22px;display:flex;gap:10px;align-items:center;box-shadow:0 18px 60px var(--shade);z-index:20;margin-left:-124px}
+#selbar.on,#selbar2.on{transform:translate(-50%,0)}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:410px;background:var(--panel);border-left:1px solid var(--line);transform:translateX(105%);transition:.28s cubic-bezier(.2,.8,.2,1);padding:28px;z-index:30;overflow:auto;box-shadow:-30px 0 80px var(--shade)}
+#drawer.on{transform:none}
+#drawer .av{width:64px;height:64px;font-size:26px;border-radius:18px}
+.kv{margin:22px 0;display:grid;gap:14px}.kv div{font-size:13px;word-break:break-all;user-select:text}.kv small{display:block;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px}
+.acts{display:grid;gap:8px}.acts .btn{justify-content:center}
+.x{position:absolute;top:18px;right:18px;padding:8px;border-radius:10px;color:var(--mut)}.x:hover{background:var(--card2);color:var(--text)}
+.ov{position:fixed;inset:0;background:var(--ov);backdrop-filter:blur(6px);display:grid;place-items:center;z-index:50;animation:in .18s}
+.dlg{width:min(600px,92vw);max-height:84vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--bd2);border-radius:22px;padding:26px;box-shadow:0 30px 100px var(--shade)}
+.dlg h2{margin-bottom:6px}.dlg .body{overflow:auto;margin:14px 0;color:var(--mut);line-height:1.5;user-select:text}.dlg .ac{display:flex;gap:10px;justify-content:flex-end}
+.pi{display:flex;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line);color:var(--text)}.pi:first-child{border:0}
+.pi small{display:block;color:var(--mut);margin-top:2px}.pi .dot{width:12px;height:12px;border-radius:50%;background:var(--dot);flex:none}
+.pi.run .dot{background:var(--warn);animation:pulse 1s infinite}.pi.ok .dot{background:var(--ok)}.pi.bad .dot{background:var(--bad)}
+@keyframes pulse{50%{opacity:.3}}
+.lo{display:flex;gap:12px;align-items:center;padding:10px 4px;border-top:1px solid var(--line);color:var(--text);cursor:pointer}.lo:first-child{border:0}
+.lo div{min-width:0}.lo b{font-weight:600;display:block;word-break:break-all;font-size:13px}.lo small{color:var(--mut)}.lo .tag{margin-left:auto;flex:none}
+.tog{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid var(--line);color:var(--text);cursor:pointer}.tog:first-child{border:0}
+.tog small{display:block;color:var(--mut);margin-top:2px}
+.sw{width:44px;height:25px;border-radius:99px;background:var(--sw);position:relative;flex:none;transition:.2s}.sw::after{content:"";position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:#fff;transition:.2s}
+.sw.on{background:var(--grad)}.sw.on::after{left:22px}
+.toasts{position:fixed;top:20px;right:24px;display:grid;gap:8px;z-index:99}
+.toast{background:var(--toastbg);border:1px solid var(--bd2);padding:12px 18px;border-radius:12px;box-shadow:0 10px 40px var(--shade);animation:in .2s}
+.hrow{display:flex;gap:14px;align-items:center;padding:14px 18px;border-top:1px solid var(--line)}.hrow:first-child{border:0}
+.hrow small{color:var(--mut);display:block;margin-top:2px;max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .t{margin-left:auto;color:var(--mut);font-size:12px;white-space:nowrap}
+.st{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--card2);flex:none}.st.ok{color:var(--ok)}.st.bad{color:var(--bad)}
+.nl{color:var(--mut);font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;padding:18px 14px 6px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin:14px 0 18px}
+.tile{display:flex;gap:10px;align-items:flex-start;padding:14px;border-radius:14px;background:var(--card);border:1px solid var(--line);cursor:pointer;transition:transform .12s,border-color .15s,background .15s}
+.tile:hover{transform:translateY(-1px);border-color:var(--bd2)}.tile:active{transform:scale(.98)}.tile.on{border-color:color-mix(in srgb,var(--a1) 40%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--a1) 8%,transparent),var(--card))}
+.tile b{display:block;font-size:13px}.tile small{color:var(--mut);font-size:11px;line-height:1.35;display:block;margin-top:2px}
+.field{display:grid;gap:6px;margin-bottom:14px}.field label{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);font-weight:700}
+.inp{display:flex;gap:8px}.inp input{flex:1;min-width:0;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--text);font:inherit;outline:0;user-select:text;transition:border-color .15s}.inp input:focus{border-color:color-mix(in srgb,var(--a1) 53%,transparent)}
+.steps{display:flex;gap:8px;margin:16px 0 18px}.step{padding:7px 14px;border-radius:99px;font-size:12px;font-weight:700;background:var(--card);color:var(--mut);border:1px solid var(--line);transition:.2s}.step.on{background:var(--grad);color:#fff;border-color:transparent}.step.done{color:var(--ok)}
+.prog{height:6px;background:var(--card2);border-radius:9px;overflow:hidden;margin:14px 0}.prog i{display:block;height:100%;width:0;background:var(--grad);transition:width .3s}
+.res{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin-top:14px}
+.rrow{display:flex;gap:14px;align-items:center;padding:12px 18px;border-top:1px solid var(--line);cursor:pointer;transition:background .12s}.rrow:hover{background:var(--hover)}
+.rrow>div:not(.chk):not(.st){min-width:0}.rrow b{font-weight:600;display:block;font-size:13px}.rrow small{display:block;color:var(--mut);font-size:11.5px;margin-top:2px;word-break:break-all;font-family:Consolas,monospace}
+.gh{padding:10px 18px;background:var(--card2);font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);font-weight:800;display:flex;align-items:center;gap:10px;border-top:1px solid var(--line)}.gh:first-child{border:0}.gh span{background:var(--card);padding:1px 8px;border-radius:99px}
+.row3{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.kb{font-weight:800;color:var(--kbfg);background:var(--kbbg);border:1px solid var(--kbbd);padding:3px 9px;border-radius:8px;font-size:12px}
+.grid.ug{grid-template-columns:36px 120px 150px 190px minmax(0,1fr) 70px}
+.autot{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:13px;cursor:pointer;margin-left:6px}
+.st{position:relative;overflow:hidden}.st img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:5px;background:linear-gradient(145deg,#fbfbfd,#dfe0e8)}
+.seg{display:inline-flex;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:18px}
+.seg button{padding:8px 18px;border-radius:9px;font-weight:700;color:var(--mut);transition:background .15s,color .15s,transform .1s}.seg button:hover{color:var(--text)}.seg button:active{transform:scale(.96)}.seg button.on{background:var(--grad);color:#fff;box-shadow:0 4px 16px color-mix(in srgb,var(--a1) 27%,transparent)}
+.ustat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}.ustat b{display:block;font-size:16px;color:var(--text)}.ustat small{display:block;color:var(--mut);margin-top:3px;min-height:16px;font-size:12.5px}.ustat .prog{margin:12px 0 0}
+.dlg .rrow{color:var(--text)}.dlg #uOpts{margin-top:4px}
+html,body,aside,main,.card,.list,.dlg,#drawer,.btn,.chip,.search,.tile,.inp input,.head,.res,.gh,.ustat{transition:background-color .3s,border-color .3s,color .3s}
+.btn,.chip,.seg button,.sidebtn,nav button{position:relative;overflow:hidden}
+.rip{position:absolute;border-radius:50%;background:#ffffff4d;transform:scale(0);animation:rip .6s ease-out forwards;pointer-events:none}
+@keyframes rip{to{transform:scale(1);opacity:0}}
+@keyframes rowIn{from{opacity:0;transform:translateY(8px)}}
+@keyframes pop{from{opacity:0;transform:translateY(12px) scale(.96)}}
+.fresh .row{animation:rowIn .32s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*18ms)}
+.row.open{background:color-mix(in srgb,var(--a1) 9%,transparent);box-shadow:inset 3px 0 0 var(--a1)}
+.dlg{animation:pop .26s cubic-bezier(.2,.8,.2,1)}
+.card.stat{transition:transform .18s,border-color .18s}.card.stat:hover{transform:translateY(-3px);border-color:var(--bd2)}
+nav button svg{transition:transform .18s}
+button:focus-visible,.row:focus-visible{outline:2px solid color-mix(in srgb,var(--a1) 70%,transparent);outline-offset:2px}
+.bi{width:22px;height:22px;border-radius:6px;object-fit:contain;padding:2px;flex:none;background:linear-gradient(145deg,#fbfbfd,#dfe0e8)}
+.sh{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--mut);margin:20px 0 4px}.sh:first-child{margin-top:0}.sh svg{width:15px;height:15px}
+.ti{width:34px;height:34px;border-radius:10px;background:var(--card2);display:grid;place-items:center;flex:none;color:var(--a1);overflow:hidden;transition:transform .2s}.tog:hover .ti{transform:scale(1.08) rotate(-4deg)}
+.swatches{display:flex;gap:8px}.sw2{width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--panel);transition:transform .15s,box-shadow .15s}.sw2:hover{transform:scale(1.18)}.sw2:active{transform:scale(.92)}.sw2.on{box-shadow:inset 0 0 0 2px var(--panel),0 0 0 2px var(--text)}
+.seg button{display:inline-flex;align-items:center;gap:6px}
+[data-motion="off"] *,[data-motion="off"] *::before,[data-motion="off"] *::after{transition:none!important;animation:none!important}
+/* ===== roomier layout ===== */
+main{padding:28px 36px 120px;transition:padding-right .3s cubic-bezier(.2,.8,.2,1)}.dopen main{padding-right:452px}
+.phead{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.phead .sub2{color:var(--mut);font-size:13px}
+.tools2{display:flex;gap:10px;align-items:center;margin:16px 0 18px}
+.search.grow{flex:1;width:auto;min-width:160px}.search kbd{font:700 10.5px/1 var(--font);color:var(--mut);background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:4px 6px;white-space:nowrap}
+.ibtn{padding:11px 13px}.btn.on{background:var(--grad);color:#fff;border-color:transparent;box-shadow:0 8px 24px color-mix(in srgb,var(--a1) 35%,transparent)}.btn.filt{border-color:color-mix(in srgb,var(--a1) 55%,transparent)}
+.btn .chev{width:15px;height:15px;transition:transform .22s}.pwrap.open .chev{transform:rotate(180deg)}
+.list{container-type:inline-size}
+.grid{grid-template-columns:44px minmax(0,1fr) 110px 90px 130px 108px;gap:14px}.row{height:62px}
+.grid.ug{grid-template-columns:130px 160px 200px minmax(0,1fr) 70px}
+@container (max-width:760px){.grid{grid-template-columns:44px minmax(0,1fr) 90px 108px}.grid .ver,.grid .dt{display:none}.grid.ug{grid-template-columns:120px minmax(0,1fr) 70px}.grid.ug .c{display:none}}
+/* ===== where it comes from: badges + select menu ===== */
+.src{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:4px 10px 4px 8px;border-radius:99px;white-space:nowrap;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);justify-self:start;transition:transform .15s}
+.src svg{width:12px;height:12px}.row:hover .src{transform:scale(1.05)}
+.s-Store{--c:#a78bfa}.s-Microsoft{--c:#4da3ff}.s-User{--c:#34d399}.s-All{--c:var(--mut)}.s-Driver{--c:#f59e0b}
+.pwrap{position:relative}
+.pop{position:absolute;top:calc(100% + 8px);left:0;width:330px;background:var(--panel);border:1px solid var(--bd2);border-radius:16px;padding:8px;box-shadow:0 24px 60px var(--shade);z-index:40;opacity:0;transform:translateY(-8px) scale(.96);transform-origin:top left;pointer-events:none;transition:opacity .16s,transform .22s cubic-bezier(.2,.8,.2,1)}
+.pop.on{opacity:1;transform:none;pointer-events:auto}
+.pop .pg{font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--mut);padding:10px 10px 4px}
+.opt{display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:11px;cursor:pointer;color:var(--text);font-weight:600;transition:background .12s,transform .12s}
+.opt:hover{background:var(--hover2)}.opt:active{transform:scale(.98)}.opt.on{background:color-mix(in srgb,var(--a1) 14%,transparent)}
+.opt small{display:block;color:var(--mut);font-weight:500;font-size:11px;margin-top:1px}
+.opt .oi{width:32px;height:32px;border-radius:10px;background:var(--card2);display:grid;place-items:center;color:var(--a1);flex:none;transition:transform .2s}.opt:hover .oi{transform:scale(1.08)}
+.opt em{margin-left:auto;font-style:normal;font-size:12px;color:var(--mut);background:var(--card2);padding:2px 9px;border-radius:99px}
+.opt .ck{width:16px;color:var(--a1);opacity:0;transition:opacity .15s;display:grid}.opt.on .ck{opacity:1}.opt .ck svg{width:15px;height:15px;stroke-width:3}
+/* ===== select mode ===== */
+.avw{position:relative;width:40px;height:40px;flex:none;transition:transform .22s cubic-bezier(.34,1.56,.64,1)}
+.avw.upw{width:fit-content;height:auto}
+.row:hover .avw{transform:scale(1.07)}.selecting .row.sel .avw{transform:scale(.9)}
+.sb{position:absolute;left:-7px;top:-7px;width:22px;height:22px;border-radius:50%;background:var(--card);border:2px solid var(--chk);display:grid;place-items:center;color:#fff;transform:scale(0);opacity:0;transition:transform .28s cubic-bezier(.34,1.56,.64,1),opacity .2s,background .2s,border-color .2s;z-index:2}
+.upw .sb{left:-11px;top:-9px}
+.selecting .sb{transform:scale(1);opacity:1;transition-delay:calc(var(--i,0)*16ms),calc(var(--i,0)*16ms),0s,0s}
+.row.sel .sb{background:var(--grad);border-color:transparent}
+.sb svg{width:12px;height:12px;stroke-width:3.6;transform:scale(0);transition:transform .22s cubic-bezier(.34,1.56,.64,1) .05s}.row.sel .sb svg{transform:scale(1)}
+.list.selecting{box-shadow:0 0 0 1px color-mix(in srgb,var(--a1) 45%,transparent)}.list{transition:box-shadow .25s}
+.selecting .row{cursor:copy}.selecting .row.sel{background:color-mix(in srgb,var(--a1) 11%,transparent)}
+#selbar,#selbar2{left:248px;right:0;margin:0 auto;width:max-content;max-width:calc(100% - 300px);transform:translateY(190%);transition:transform .32s cubic-bezier(.2,.8,.2,1),right .3s cubic-bezier(.2,.8,.2,1);gap:12px}
+#selbar.on,#selbar2.on{transform:none}.dopen #selbar{right:410px}
+#selbar .mut,#selbar2 .mut{color:var(--mut);font-size:13px}
+#selbar>span:first-child svg,#selbar2>span:first-child svg{color:var(--a1)}
+.row.gone{animation:rowOut .38s cubic-bezier(.4,0,.2,1) forwards;overflow:hidden;pointer-events:none}
+@keyframes rowOut{to{opacity:0;transform:translateX(30px);height:0;border-top-width:0}}
+.note{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:12px;background:var(--card2);color:var(--mut);font-size:12.5px;line-height:1.45}.note svg{flex:none;margin-top:1px}.note.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.pill svg{width:16px;height:16px;color:var(--ok);flex:none}.pill.no svg{color:var(--warn)}
+/* ===== animated icons (hover) ===== */
+@keyframes i-pulse{50%{transform:scale(1.2)}}@keyframes i-slide{40%{transform:translateX(4px)}70%{transform:translateX(-1px)}}
+@keyframes i-flash{0%,100%{opacity:1}30%{opacity:.3;transform:scale(1.2)}60%{opacity:1}}@keyframes i-spin{to{transform:rotate(360deg)}}
+@keyframes i-wig{20%{transform:rotate(-16deg)}50%{transform:rotate(14deg)}80%{transform:rotate(-6deg)}}@keyframes i-down{50%{transform:translateY(4px)}}
+@keyframes i-bob{40%{transform:translateY(-3px)}70%{transform:translateY(1px)}}
+nav button[data-page=dash]:hover svg{animation:i-pulse .5s}nav button[data-page=programs]:hover svg{animation:i-slide .5s}
+nav button[data-page=startup]:hover svg{animation:i-flash .55s}nav button[data-page=history]:hover svg{animation:i-spin .7s ease-in-out}
+nav button[data-page=force]:hover svg,nav button[data-page=registry]:hover svg{animation:i-wig .5s}nav button[data-page=updates]:hover svg{animation:i-down .5s}
+#btnSet:hover svg{animation:i-spin .8s}#btnWeb:hover svg{animation:i-spin .9s linear}#btnQuit:hover svg{animation:i-pulse .5s}
+#refresh:hover svg,#upRefresh:hover svg{animation:i-spin .6s}#csv:hover svg{animation:i-down .5s}#selMode:hover svg,#upSel:hover svg{animation:i-pulse .4s}#selMode.on svg,#upSel.on svg{animation:i-bob .5s}
+.btn.bad:hover svg{animation:i-wig .45s}.opt:hover .oi svg{animation:i-bob .45s}.tile:hover svg{animation:i-pulse .4s}
+nav button::before{content:"";position:absolute;left:0;top:26%;bottom:26%;width:3px;border-radius:3px;background:var(--grad);transform:scaleY(0);transition:transform .25s cubic-bezier(.2,.8,.2,1)}nav button.on::before{transform:scaleY(1)}
+/* ===== theme gallery (settings) ===== */
+.dlg.wide{width:min(740px,94vw)}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0 4px}
+.th{display:grid;gap:7px;padding:8px;border-radius:14px;border:2px solid var(--line);background:var(--card2);text-align:left;transition:transform .15s,border-color .2s,box-shadow .2s}
+.th:hover{transform:translateY(-2px)}.th:active{transform:scale(.97)}.th.on{border-color:var(--a1);box-shadow:0 0 0 3px color-mix(in srgb,var(--a1) 22%,transparent)}
+.thp{height:70px;border-radius:10px;background:var(--bg);display:flex;overflow:hidden;position:relative;box-shadow:inset 0 0 0 1px var(--line)}
+.thp .s{width:24%;background:var(--panel);border-right:1px solid var(--line);display:grid;gap:4px;align-content:start;padding:8px 6px}.thp .s::before,.thp .s::after{content:"";height:5px;border-radius:3px;background:var(--line)}.thp .s::before{background:var(--grad);width:70%}
+.thp .m{flex:1;padding:9px;display:grid;gap:5px;align-content:start}
+.thp .m b{height:15px;border-radius:5px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;padding:0 5px}.thp .m b::before{content:"";height:3px;width:55%;border-radius:2px;background:var(--mut);opacity:.7}.thp .m b:nth-child(2){width:78%}
+.thp .m u{height:10px;width:44%;border-radius:6px;background:var(--grad);margin-top:2px}
+.thp.sys{display:grid;grid-template-columns:1fr 1fr;background:none}.thp.sys>div{display:flex;position:relative;background:var(--bg)}
+.th .tl{font-weight:700;font-size:13px;color:var(--text)}.th small{color:var(--mut);font-size:11px;margin-top:-4px;display:block}
+.tck{position:absolute;right:6px;top:6px;z-index:2;width:18px;height:18px;border-radius:50%;background:var(--grad);color:#fff;display:grid;place-items:center;transform:scale(0);transition:transform .25s cubic-bezier(.34,1.56,.64,1)}.th.on .tck{transform:scale(1)}.tck svg{width:11px;height:11px;stroke-width:3.6}
+#srcBtn>svg:last-child{width:15px;height:15px;transition:transform .22s}.pwrap.open #srcBtn>svg:last-child{transform:rotate(180deg)}
+.row{content-visibility:auto;contain-intrinsic-size:auto 62px}#drawer{will-change:transform}
+@media(max-width:980px){.app{grid-template-columns:70px 1fr}.brand div,nav span,nav i,.sidebtn span,.pill span,.nl{display:none}.stats{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}
+.grid{grid-template-columns:44px minmax(0,1fr) 90px 108px}.grid .ver,.grid .dt{display:none}main{padding:24px 20px 120px}.dopen main{padding-right:20px}h1{font-size:34px}#selbar,#selbar2{left:70px}}
+
+/* ===== round 3: side tabs, toggles, settings, programs, scan review ===== */
+nav{gap:2px}
+nav button,.sidebtn{padding:8px 12px 8px 8px;gap:12px;border-radius:14px;font-size:13.5px}
+nav button>svg:first-child,.sidebtn>svg:first-child{box-sizing:content-box;width:17px;height:17px;padding:7px;border-radius:10px;background:var(--card2);color:var(--mut);flex:none;transition:background .22s,color .22s,transform .22s,box-shadow .22s}
+nav button:hover>svg:first-child,.sidebtn:hover>svg:first-child{background:var(--hover2);color:var(--text);transform:scale(1.06)}
+nav button.on{background:color-mix(in srgb,var(--a1) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--a1) 22%,transparent);font-weight:700}
+nav button.on>svg:first-child{background:var(--grad);color:#fff;box-shadow:0 6px 16px color-mix(in srgb,var(--a1) 38%,transparent);transform:none}
+nav button:active{transform:scale(.985)}
+nav i{background:var(--card2);color:var(--mut);font-weight:700;min-width:24px;text-align:center}nav button.on i{background:var(--grad);color:#fff}
+.nl{margin:14px 0 4px 12px}
+nav button::before{display:none}
+/* toggles: the gradient fades in, the knob glides (no bounce) */
+.sw{width:46px;height:26px;overflow:hidden;background:var(--sw);transition:background-color .3s cubic-bezier(.4,0,.2,1),box-shadow .3s}
+.sw::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--grad);opacity:0;transition:opacity .3s cubic-bezier(.4,0,.2,1)}
+.sw.on{background:var(--sw)}.sw.on::before{opacity:1}
+.sw::after{z-index:1;top:3px;left:3px;width:20px;height:20px;box-shadow:0 2px 6px #0003;transition:left .3s cubic-bezier(.4,0,.2,1),width .18s ease}
+.sw.on::after{left:23px}
+.tog:active .sw::after{width:25px}.tog:active .sw.on::after{left:18px}
+.tog{transition:opacity .25s}.tog.dis{opacity:.45;pointer-events:none}
+.tog small{line-height:1.35}.tog .ti+div{flex:1;min-width:0;text-align:left}.tog>div:first-child:not(.ti){flex:1;min-width:0}
+.chk svg{opacity:0;transform:scale(.4);transition:opacity .18s,transform .22s cubic-bezier(.4,0,.2,1)}.chk.on svg{opacity:1;transform:none}
+.chk.part{background:color-mix(in srgb,var(--a1) 30%,transparent);border-color:var(--a1)}.chk.part::after{content:"";width:8px;height:2px;border-radius:2px;background:var(--a1)}
+/* settings dialog */
+.dlg{position:relative}
+.dx{position:absolute;top:18px;right:18px;width:32px;height:32px;display:grid;place-items:center;border-radius:50%;color:var(--mut);transition:color .15s,transform .2s,background .15s}.dx:hover{color:var(--text);transform:rotate(90deg);background:var(--card2)}.dx svg{width:18px;height:18px}
+.dlg .ac{align-items:center}.sst{margin-right:auto;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mut);font-weight:600}.sst i{width:8px;height:8px;border-radius:50%;background:var(--ok);transition:background .2s}.sst.d{color:var(--warn)}.sst.d i{background:var(--warn);animation:pulse 1.2s infinite}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.sh{display:flex;align-items:center;gap:8px;margin-top:6px}
+/* programs tab */
+.chips2{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:-6px 0 16px}
+.chips2 .chip{display:inline-flex;align-items:center;gap:7px}.chips2 .chip em{font-style:normal;font-size:11px;opacity:.75;font-weight:700}
+.chips2 .tot{margin-left:auto;color:var(--mut);font-size:12.5px;font-weight:600}
+.row{position:relative}
+.qa{position:absolute;right:12px;top:50%;transform:translateY(-50%) scale(.9);opacity:0;pointer-events:none;display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:10px;font-weight:700;font-size:12.5px;background:var(--card);border:1px solid color-mix(in srgb,var(--bad) 35%,transparent);color:color-mix(in srgb,var(--bad) 72%,var(--text));transition:opacity .18s,transform .18s,background .15s}
+.qa svg{width:14px;height:14px}.qa:hover{background:color-mix(in srgb,var(--bad) 14%,var(--card))}
+.row:hover .qa{opacity:1;transform:translateY(-50%);pointer-events:auto}.selecting .qa{display:none}
+.row:hover .src{opacity:0}
+[data-compact="on"] .row{height:46px}[data-compact="on"] .av{transform:scale(.82)}[data-compact="on"] .nm small{display:none}
+.empty{display:grid;justify-items:center;gap:8px;padding:44px 20px;color:var(--mut)}.empty svg{width:34px;height:34px;opacity:.6}.empty b{color:var(--text);font-size:15px}
+/* scan review */
+.ps{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--card2);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:3}
+.ps div:first-child{flex:1;min-width:0}.ps b{font-size:14px;color:var(--text)}.ps small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
+.psb{display:flex;gap:6px}.psb button{padding:6px 12px;border-radius:9px;font-size:12px;font-weight:700;color:var(--mut);background:var(--card);border:1px solid var(--line);transition:.15s}.psb button:hover{color:var(--text);transform:translateY(-1px)}.psb button:active{transform:scale(.95)}
+.gh{cursor:pointer;user-select:none;gap:10px}.gh:hover{background:var(--hover2)}
+.gh .gi{width:26px;height:26px;border-radius:8px;background:var(--card);display:grid;place-items:center;color:var(--a1);flex:none}.gh .gi svg{width:14px;height:14px}
+.gh span.gt,.gh span.gi{padding:0;background:none}.gh span.gi{background:var(--card)}.gh .gt{flex:1;color:var(--text);font-size:12px;border-radius:0}.gh em{font-style:normal;color:var(--mut);font-weight:700;letter-spacing:0;text-transform:none}
+.gh .gc{width:15px;height:15px;transition:transform .22s;color:var(--mut)}.pg2.closed .gc{transform:rotate(-90deg)}.pg2.closed .gb{display:none}
+.gh .chk{margin:0}
+.ri{width:30px;height:30px;border-radius:9px;background:var(--card2);color:var(--mut);display:grid;place-items:center;flex:none}.ri svg{width:15px;height:15px}
+.rrow.off .ri{opacity:.55}.rrow b{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tagw{font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:99px;color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.tagz{font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:99px;color:var(--mut);background:var(--card2)}
+.rrow .wm{color:var(--warn)!important;font-family:inherit!important}
+
+/* force uninstall page */
+.fhead{display:flex;gap:16px;align-items:flex-start}.fhead h2{margin:0}
+.fico{width:48px;height:48px;border-radius:15px;background:var(--grad);color:#fff;display:grid;place-items:center;flex:none;box-shadow:0 10px 26px color-mix(in srgb,var(--a1) 32%,transparent)}.fico svg{width:23px;height:23px}.fico.sm{width:40px;height:40px;border-radius:12px;box-shadow:none}.fico.sm svg{width:19px;height:19px}
+.steps{align-items:center;gap:0;margin:18px 0 20px}.step{display:inline-flex;align-items:center;gap:9px;background:none;border:0;padding:4px 0;border-radius:0;color:var(--mut)}.step i{font-style:normal;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:var(--card2);border:1px solid var(--line);transition:.25s}
+.step+.step::before{content:"";width:44px;height:2px;margin:0 12px;border-radius:2px;background:var(--line)}
+.step.on{background:none;color:var(--text)}.step.on i{background:var(--grad);color:#fff;border-color:transparent;box-shadow:0 4px 14px color-mix(in srgb,var(--a1) 35%,transparent)}.step.done{color:var(--text)}.step.done i{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+.fgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,1fr);gap:16px;max-width:1040px;align-items:start}
+.fmodes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px}
+.fm{display:flex;gap:12px;align-items:flex-start;text-align:left;padding:14px;border-radius:14px;background:var(--card2);border:1px solid var(--line);color:var(--mut);transition:transform .15s,border-color .2s,background .2s,box-shadow .2s}.fm:hover{transform:translateY(-1px);color:var(--text)}.fm:active{transform:scale(.985)}
+.fm>svg,.fm>span>svg{width:20px;height:20px}.fm b{display:block;color:var(--text);font-size:14px}.fm small{display:block;margin-top:3px;font-size:12px;line-height:1.35;color:var(--mut)}
+.fm.on{border-color:color-mix(in srgb,var(--a1) 60%,transparent);background:color-mix(in srgb,var(--a1) 8%,var(--card2));box-shadow:0 0 0 3px color-mix(in srgb,var(--a1) 12%,transparent);color:var(--a1)}
+.fhint{color:var(--mut);font-size:12.5px;line-height:1.55;margin:0 0 16px}
+.fmain .btn.pri{width:100%;justify-content:center;padding:13px}
+.fside{display:grid;gap:12px}.fside>b{font-size:14px}
+.fchk{list-style:none;margin:0;padding:0;display:grid;gap:10px}.fchk li{display:flex;gap:11px;align-items:flex-start;font-size:13px;font-weight:600}.fchk li>svg,.fchk li>span>svg{width:15px;height:15px}
+.fchk li>svg{box-sizing:content-box;padding:7px;border-radius:9px;background:var(--card2);color:var(--a1);flex:none}.fchk small{display:block;font-weight:500;color:var(--mut);font-size:11.5px;margin-top:1px}
+.fsafe{display:flex;gap:10px;align-items:flex-start;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--ok) 9%,transparent);color:var(--mut);font-size:12px;line-height:1.5}.fsafe svg{width:17px;height:17px;color:var(--ok);flex:none;margin-top:1px}
+.fsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-top:16px}
+.t2{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}.t2 b{display:block;font-size:20px;letter-spacing:-.02em}.t2 small{color:var(--mut);font-size:11.5px;font-weight:600}.t2.ok b{color:var(--ok)}.t2.bad b{color:var(--bad)}
+.fscan{max-width:760px}.fph{list-style:none;margin:18px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:8px 20px}
+.fph li{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--mut);font-weight:600;transition:color .25s}.fph li i{width:18px;height:18px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;flex:none;transition:.25s}.fph li i svg{width:10px;height:10px;stroke-width:3.5}
+.fph li.run{color:var(--text)}.fph li.run i{border-color:var(--a1);border-top-color:transparent;animation:spin .8s linear infinite}
+.fph li.done{color:var(--text)}.fph li.done i{background:var(--ok);border-color:var(--ok);color:#fff}
+.spin{width:26px;height:26px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--a1);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:860px){.fgrid{grid-template-columns:1fr}.fph{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><img src="/logo.png" alt=""><div><b>PURGE</b><small>Software Uninstaller</small></div></div>
+    <nav>
+      <button data-page="dash" title="Alt+1" class="on"><span data-i="grid"></span><span>Dashboard</span></button>
+      <button data-page="programs" title="Alt+2"><span data-i="list"></span><span>Programs</span><i id="cnt">0</i></button>
+      <button data-page="startup" title="Alt+3"><span data-i="bolt"></span><span>Startup</span></button>
+      <button data-page="history" title="Alt+4"><span data-i="clock"></span><span>History</span></button>
+      <div class="nl">Tools</div>
+      <button data-page="force" title="Alt+5"><span data-i="ban"></span><span>Force Uninstall</span></button>
+      <button data-page="registry" title="Alt+6"><span data-i="key"></span><span>Registry Cleaner</span></button>
+      <button data-page="updates" title="Alt+7"><span data-i="down"></span><span>Windows Updates</span></button>
+    </nav>
+    <div class="sp"></div>
+    <button class="pill" id="adm" style="width:100%;text-align:left;cursor:pointer"><span data-i="shield"></span><span id="admT"></span></button>
+    <button class="sidebtn" id="btnSet"><span data-i="sliders"></span><span>Settings</span></button>
+    <button class="sidebtn" id="btnWeb" style="display:none"><span data-i="globe"></span><span>Open in browser</span></button>
+    <button class="sidebtn" id="btnQuit"><span data-i="power"></span><span>Quit</span></button>
+  </aside>
+
+  <main>
+    <section class="page on" id="p-dash">
+      <h1>Remove it.<br><em>Leave nothing.</em></h1>
+      <p class="sub">Uninstall programs the clean way, then sweep away the leftover folders, shortcuts and registry keys they leave behind.</p>
+      <button class="btn pri" id="goProg"><span data-i="list"></span>Browse programs</button>
+      <button class="btn" id="goLarge"><span data-i="trash"></span>Find large apps</button>
+      <div class="stats" id="stats"></div>
+      <div class="two"><div class="card"><h3>Largest programs</h3><div id="largest"></div></div>
+      <div class="card"><h3>Recently installed</h3><div id="recent"></div></div></div>
+    </section>
+
+    <section class="page" id="p-programs">
+      <div class="phead"><h2>Programs</h2><span class="sub2" id="pCount"></span></div>
+      <div class="tools2">
+        <label class="search grow"><span data-i="search"></span><input id="q" placeholder="Search programs or publishers"><kbd>Ctrl F</kbd></label>
+        <div class="pwrap" id="srcWrap"><button class="btn" id="srcBtn"><span id="srcIc"></span><span id="srcLbl">All programs</span><span data-i="chev"></span></button><div class="pop" id="srcPop"></div></div>
+        <button class="btn" id="selMode"><span data-i="select"></span><span>Select</span></button>
+        <button class="btn ibtn" id="refresh" title="Refresh the list"><span data-i="refresh"></span></button>
+        <button class="btn ibtn" id="csv" title="Export the list"><span data-i="down"></span></button>
+      </div>
+      <div class="chips2" id="srcChips"></div>
+      <div class="list" id="plist"><div class="grid head" id="head"></div><div id="rows"></div></div>
+    </section>
+
+    <section class="page" id="p-startup">
+      <h2>Startup apps</h2><p class="sub">Programs that launch when Windows starts. Removing an entry stops it from auto-starting; it does not uninstall the program.</p>
+      <div class="list" id="startList"></div>
+    </section>
+
+    <section class="page" id="p-history">
+      <div style="display:flex;align-items:center"><h2>History</h2><button class="btn" id="clearHist" style="margin-left:auto">Clear history</button></div>
+      <div class="list" id="histList" style="margin-top:18px"></div>
+    </section>
+    <section class="page" id="p-force">
+      <div class="fhead"><div class="fico"><span data-i="ban"></span></div><div><h2>Force Uninstall</h2><p class="sub" style="margin:6px 0 0">For stubborn programs, or portable apps that were never installed. Pick a file or a folder and Purge scans the whole PC for everything tied to it, then removes only what you tick.</p></div></div>
+      <div class="steps"><span class="step on" id="fs1"><i>1</i>Target</span><span class="step" id="fs2"><i>2</i>Scan &amp; review</span><span class="step" id="fs3"><i>3</i>Remove</span></div>
+      <div class="fgrid" id="fcard">
+        <div class="card fmain">
+          <div class="fmodes" id="fMode">
+            <button class="fm on" data-m="file"><span data-i="box"></span><div><b>One file</b><small>A program .exe that was never installed</small></div></button>
+            <button class="fm" data-m="folder"><span data-i="folder"></span><div><b>Program folder</b><small>A whole app folder and what it left behind</small></div></button>
+          </div>
+          <div class="field"><label>Program name (optional)</label><div class="inp"><input id="fName" placeholder="e.g. Old Game Launcher" spellcheck="false"></div></div>
+          <div class="field"><label id="fPathL">File to remove</label><div class="inp"><input id="fPath" spellcheck="false"><button class="btn" id="fBrowse">Choose file…</button></div></div>
+          <p id="fHint" class="fhint"></p>
+          <button class="btn pri" id="fGo" disabled><span data-i="search"></span>Advanced scan</button>
+        </div>
+        <div class="card fside">
+          <b>What Purge checks</b>
+          <ul class="fchk">
+            <li><span data-i="zap"></span><div>Running processes<small>Stopped before anything is deleted</small></div></li>
+            <li><span data-i="sliders"></span><div>Services and drivers<small>Including driver packages</small></div></li>
+            <li><span data-i="clock"></span><div>Scheduled tasks and startup<small>Run keys and task entries</small></div></li>
+            <li><span data-i="select"></span><div>Shortcuts and right-click menu<small>Desktop, Start Menu, Explorer entries</small></div></li>
+            <li><span data-i="shield"></span><div>Firewall rules<small>Rules that point to the program</small></div></li>
+            <li><span data-i="folder"></span><div>Files and leftover folders<small>Program Files, AppData, ProgramData, Temp</small></div></li>
+            <li><span data-i="key"></span><div>Registry<small>Keys and values, with a restore point of what changed</small></div></li>
+          </ul>
+          <div class="fsafe"><span data-i="shield"></span><span>Windows folders, your personal folders and Purge itself are never touched. Nothing is removed until you confirm.</span></div>
+        </div>
+      </div>
+      <div id="fOut"></div>
+    </section>
+
+    <section class="page" id="p-registry">
+      <div class="row3"><h2>Registry Cleaner</h2><div class="row3" style="margin-left:auto"><button class="btn" id="rcBackups"><span data-i="clock"></span>Restore</button><button class="btn" id="rcIgnore"><span data-i="x"></span>Ignore list</button></div></div>
+      <p class="sub">Finds registry entries that point to files that no longer exist. Everything is backed up before it's removed, so you can always undo it from Restore.</p>
+      <div class="row3"><b>Scan areas</b><button class="chip" id="rcAll">All</button><button class="chip" id="rcNone">None</button><button class="chip" id="rcSafe">Recommended</button></div>
+      <div class="tiles" id="rcTiles"></div>
+      <div class="row3"><button class="btn pri" id="rcScan">Scan</button><div class="autot" id="rcAuto"><div class="sw"></div>Scan automatically when opened</div><span id="rcStat" style="color:var(--mut);margin-left:auto"></span></div>
+      <div class="prog" id="rcProg" style="display:none"><i></i></div>
+      <div id="rcOut"></div>
+    </section>
+
+    <section class="page" id="p-updates">
+      <div class="phead"><h2>Windows Updates</h2><span class="sub2" id="upVer">Reading…</span></div>
+      <div class="tools2">
+        <label class="search grow"><span data-i="search"></span><input id="upQ" placeholder="Search updates"></label>
+        <span id="upCount" style="color:var(--mut);font-size:13px"></span>
+        <button class="btn" id="upSel"><span data-i="select"></span><span>Select</span></button>
+        <button class="btn ibtn" id="upRefresh" title="Refresh"><span data-i="refresh"></span></button>
+      </div>
+      <div class="list" id="ulist"><div class="grid ug head"><span>Update</span><span>Type</span><span>Installed</span><span>Installed by</span><span></span></div><div id="upRows"></div></div>
+    </section>
+  </main>
+</div>
+
+<div id="selbar"></div>
+<div id="selbar2"></div>
+<div id="drawer"></div>
+<div class="toasts" id="toasts"></div>
+
+<script>
+const TOKEN="__TOKEN__";
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const later=(()=>{const q=new Set();return fn=>{if(q.has(fn))return;q.add(fn);requestAnimationFrame(()=>{q.delete(fn);fn()})}})();   /* batch repeated renders into one frame */
+const IC={grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',bolt:'<path d="M13 2 3 14h8l-1 8 10-12h-8z"/>',
+clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',sliders:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+trash:'<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',x:'<path d="M6 6l12 12M18 6 6 18"/>',check:'<path d="m5 12 5 5 9-10"/>',
+globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',key:'<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
+refresh:'<path d="M20 11a8 8 0 0 0-14-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4l2-2M20 20v-5h-5"/>',down:'<path d="M12 3v12m0 0-4-4m4 4 4-4M4 21h16"/>',
+zap:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',shield:'<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',monitor:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',palette:'<circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="15.5" cy="10" r="1"/>',store:'<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',windows:'<path d="M3 5.5l7-1v7H3zM11 4.3l10-1.5v8.7H11zM3 12.5h7v7l-7-1zM11 12.5h10v8.7l-10-1.5z"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',users:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',chip:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',box:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',select:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>',chev:'<path d="m6 9 6 6 6-6"/>',ban:'<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',power:'<path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/>'};
+const ic=(n,s)=>`<svg class="i" viewBox="0 0 24 24"${s?` style="width:${s}px;height:${s}px"`:""}>${IC[n]}</svg>`;
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const hue=s=>[...s].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
+const fmtSize=n=>{if(!n)return"—";const u=["B","KB","MB","GB","TB"];let i=0;while(n>=1024&&i<4){n/=1024;i++}return(i<2?Math.round(n):n.toFixed(1))+" "+u[i]};
+const daysAgo=d=>d?Math.floor((Date.now()-new Date(d))/864e5):null;
+const fmtDate=d=>{if(!d)return"—";const n=daysAgo(d);return n<=0?"Today":n<60?n+"d ago":n<730?Math.floor(n/30)+" mo ago":Math.floor(n/365)+" yr ago"};
+
+async function api(p,b){const r=await fetch(p,{method:b===undefined?"GET":"POST",headers:{"X-Token":TOKEN,"Content-Type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error(await r.text());return r.json()}
+function toast(t){const e=document.createElement("div");e.className="toast";e.textContent=t;$("#toasts").append(e);setTimeout(()=>e.remove(),4200)}
+
+let S={apps:[],sel:new Set(),filter:"all",sort:"name",dir:1,q:"",page:"dash",set:{restore:false,autoscan:true,confirm:true}};
+$$("[data-i]").forEach(e=>e.outerHTML=ic(e.dataset.i));
+
+/* ---------- navigation ---------- */
+function go(p){S.page=p;$$(".page").forEach(e=>e.classList.toggle("on",e.id==="p-"+p));$$("nav button").forEach(b=>b.classList.toggle("on",b.dataset.page===p));
+ closeDrawer();if(p==="startup")loadStartup();if(p==="history")loadHistory();if(p==="registry")rcInit();if(p==="updates"&&!U.loaded)loadUpdates();if(p==="programs")renderPrograms(true);bar();ubar()}
+$$("nav button").forEach(b=>b.onclick=()=>go(b.dataset.page));
+$("#goProg").onclick=()=>go("programs");$("#goLarge").onclick=()=>{S.filter="large";go("programs")};
+
+/* ---------- data ---------- */
+let IS_ADMIN=false;
+const mergeApps=()=>{S.apps=(S.reg||[]).concat(S.store||[],S.drv||[]);$("#cnt").textContent=S.apps.filter(a=>a.kind!=="Driver").length};
+async function load(){const d=await api("/api/apps");S.reg=d.apps;mergeApps();S.sel=new Set([...S.sel].filter(id=>S.apps.some(a=>a.id===id)));
+ IS_ADMIN=d.admin;const adm=$("#adm");adm.className="pill"+(d.admin?"":" no");$("#admT").textContent=d.admin?"Administrator":"Not admin — click to restart as admin";adm.style.cursor=d.admin?"default":"pointer";
+ later(renderDash);later(renderPrograms);sizes();loadStore();loadDrivers()}
+/* Store apps and drivers come from slow Windows queries: the server answers at once from its cache and refreshes in the background */
+async function loadStore(n=0){try{const d=await api("/api/store",{});S.store=d.apps;mergeApps();later(renderDash);later(renderPrograms);sizes();if(!d.fresh&&n<5)setTimeout(()=>loadStore(n+1),2500)}catch(e){}}
+async function loadDrivers(n=0){S.drvLoading=!S.drv;try{const d=await api("/api/drivers",{});S.drv=d.apps;mergeApps();S.drvLoading=!d.fresh&&!d.apps.length;later(renderPrograms);if(!d.fresh&&n<5)setTimeout(()=>loadDrivers(n+1),2500)}catch(e){S.drvLoading=false}}
+$("#adm").onclick=async()=>{if(IS_ADMIN)return;
+ if(!await ask("Restart as administrator?","Purge will reopen with administrator rights so system-wide uninstalls and registry cleanup always succeed. Windows will show a permission prompt.","Restart"))return;
+ toast("Waiting for the Windows permission prompt…");const r=await api("/api/relaunch_admin",{});if(r.ok){dead=true;overlay("Restarting as administrator…","A new tab opens in a few seconds. You can close this one.")}else toast(r.msg||"Elevation was cancelled")};
+let sizing=false;
+async function sizes(){if(sizing)return;sizing=true;   /* folder sizes only for apps that don't report one, visible rows first, only when the browser is idle */
+ const order=new Map(visible().map((a,i)=>[a.id,i]));
+ const todo=S.apps.filter(a=>!a.size&&a.loc&&a.kind!=="Store"&&a.kind!=="Driver").sort((a,b)=>(order.get(a.id)??1e9)-(order.get(b.id)??1e9));let i=0;
+ const idle=()=>new Promise(r=>window.requestIdleCallback?requestIdleCallback(()=>r(),{timeout:700}):setTimeout(r,30));
+ const w=async()=>{while(i<todo.length){const a=todo[i++];await idle();try{a.size=(await api("/api/size?id="+a.id)).size;const c=$(`[data-sz="${a.id}"]`);if(c)c.textContent=fmtSize(a.size)}catch(e){}}};
+ await Promise.all([w(),w()]);sizing=false;later(renderDash)}
+
+/* ---------- dashboard ---------- */
+function renderDash(){const A=S.apps.filter(a=>a.kind!=="Driver"),tot=A.reduce((s,a)=>s+a.size,0),large=A.filter(a=>a.size>=5e8).length,rec=A.filter(a=>daysAgo(a.date)!==null&&daysAgo(a.date)<=30).length;
+ $("#stats").innerHTML=[["Programs",A.length],["Total size",fmtSize(tot)],["Large (500 MB+)",large],["Installed this month",rec]].map(([l,v])=>`<div class="card stat"><b>${v}</b><span>${l}</span></div>`).join("");
+ const top=[...A].sort((a,b)=>b.size-a.size).slice(0,6),mx=top[0]?.size||1;
+ $("#largest").innerHTML=top.map(a=>`<div class="bar"><span style="display:flex;align-items:center;gap:8px;min-width:0"><img class="bi" src="/api/icon?id=${a.id}&t=${TOKEN}" loading="lazy" onerror="this.remove()"><em style="font-style:normal;overflow:hidden;text-overflow:ellipsis">${esc(a.name)}</em></span><div><i style="width:${Math.max(3,a.size/mx*100)}%"></i></div><span>${fmtSize(a.size)}</span></div>`).join("")||'<div class="empty">Nothing yet</div>';
+ const rc=[...A].filter(a=>a.date).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6);
+ $("#recent").innerHTML=rc.map(a=>`<div class="mini" data-open="${a.id}"><div class="av" style="--h:${hue(a.name)};width:34px;height:34px;font-size:14px;border-radius:10px">${esc(a.name[0].toUpperCase())}<img src="/api/icon?id=${a.id}&t=${TOKEN}" loading="lazy" onerror="this.remove()"></div><span>${esc(a.name)}</span><small>${fmtDate(a.date)}</small></div>`).join("")||'<div class="empty">Nothing yet</div>';
+ $$("[data-open]").forEach(e=>e.onclick=()=>{go("programs");openDrawer(e.dataset.open)})}
+
+/* ---------- programs ---------- */
+const COLS=[["name","Program"],["version","Version"],["size","Size"],["date","Installed"],["src","Source"]];
+const SRC=[["all","All programs","grid","Everything installed (drivers are separate)"],["Store","Microsoft Store","store","Apps from the Store"],["Microsoft","Microsoft apps","windows","Made by Microsoft"],["User","Installed by you","user","Only for your account"],["All users","All users","users","Installed for everyone on this PC"],["Driver","Drivers","chip","Third-party device drivers"]];
+const SRC2=[["64-bit","64-bit","chip",""],["32-bit","32-bit","chip",""],["large","Large · 500 MB+","box",""],["recent","Recent · last 30 days","clock",""]];
+const SRCI={Store:"store",Microsoft:"windows",User:"user","All users":"users",Driver:"chip"};
+function matches(a,f){const d=a.kind==="Driver";switch(f){case"all":return !d;case"Store":return a.kind==="Store";case"Microsoft":return !!a.ms;case"User":return a.kind==="User";case"All users":return !d&&["64-bit","32-bit"].includes(a.kind);case"Driver":return d;case"64-bit":case"32-bit":return a.kind===f;case"large":return !d&&a.size>=5e8;case"recent":return !d&&daysAgo(a.date)!==null&&daysAgo(a.date)<=30}return true}
+const badge=a=>`<span class="src s-${a.src==="All users"?"All":a.src}">${ic(SRCI[a.src]||"users",12)}${esc(a.src)}</span>`;
+function paintSrc(){const all=[...SRC,...SRC2],c={};all.forEach(([k])=>c[k]=S.apps.filter(a=>matches(a,k)).length);const cur=all.find(x=>x[0]===S.filter)||SRC[0];
+ $("#srcLbl").textContent=cur[1];$("#srcIc").innerHTML=ic(cur[2]);$("#srcBtn").classList.toggle("filt",S.filter!=="all");
+ const opt=([k,l,i,d])=>`<div class="opt${S.filter===k?" on":""}" data-f="${k}"><div class="oi">${ic(i)}</div><div style="min-width:0">${l}${d?`<small>${d}</small>`:""}</div><em>${c[k]}</em><span class="ck">${ic("check")}</span></div>`;
+ $("#srcPop").innerHTML=`<div class="pg">Where it comes from</div>${SRC.map(opt).join("")}<div class="pg">Narrow down</div>${SRC2.map(opt).join("")}`}
+function closeSrc(){$("#srcWrap").classList.remove("open");$("#srcPop").classList.remove("on")}
+$("#srcBtn").onclick=e=>{e.stopPropagation();const w=$("#srcWrap"),o=!w.classList.contains("open");w.classList.toggle("open",o);$("#srcPop").classList.toggle("on",o)};
+$("#srcPop").onclick=e=>{const o=e.target.closest("[data-f]");if(!o)return;S.filter=o.dataset.f;closeSrc();renderPrograms(true)};
+document.addEventListener("mousedown",e=>{if(!e.target.closest("#srcWrap"))closeSrc()});
+let qt;$("#q").oninput=e=>{clearTimeout(qt);const v=e.target.value.toLowerCase();qt=setTimeout(()=>{S.q=v;renderPrograms()},90)};
+function setSelect(on){S.selecting=on;if(!on)S.sel.clear();$("#selMode").classList.toggle("on",on);$("#selMode span").textContent=on?"Done":"Select";$("#plist").classList.toggle("selecting",on);if(on)closeDrawer();renderPrograms()}
+$("#selMode").onclick=()=>setSelect(!S.selecting);
+document.addEventListener("keydown",e=>{
+ if(e.ctrlKey&&e.key.toLowerCase()==="f"){e.preventDefault();go("programs");$("#q").focus();return}
+ if($(".ov"))return;
+ if(e.ctrlKey&&e.key.toLowerCase()==="a"&&S.selecting&&S.page==="programs"&&document.activeElement.tagName!=="INPUT"){e.preventDefault();visible().forEach(a=>S.sel.add(a.id));renderPrograms()}
+ if(e.key==="Escape"){closeSrc();if(S.selecting&&S.page==="programs")setSelect(false);else if(U.selecting&&S.page==="updates")setUSelect(false);else closeDrawer()}
+ if(e.key==="Delete"&&S.page==="programs"&&S.selecting&&S.sel.size)run([...S.sel],false)});
+$("#refresh").onclick=async()=>{await load();toast("List refreshed")};
+function visible(){const L=S.apps.filter(a=>(!S.q||(a.name+" "+a.publisher).toLowerCase().includes(S.q))&&matches(a,S.filter));
+ const k=S.sort;L.sort((a,b)=>{let x=a[k],y=b[k];if(k==="size")return(x-y)*S.dir;if(k==="date"){x=x||"";y=y||""}return String(x).localeCompare(String(y),undefined,{numeric:true,sensitivity:"base"})*S.dir});return L}
+function renderPrograms(fresh){$("#rows").classList.toggle("fresh",!!fresh);paintSrc();
+ $("#head").innerHTML=`<span></span>`+COLS.map(([k,l])=>`<span data-s="${k}" class="${k==="version"?"ver":k==="date"?"dt":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</span>`).join("");
+ const L=visible();$("#pCount").textContent=`${L.length} ${S.filter==="Driver"?"driver":"program"}${L.length===1?"":"s"}${S.q?" match":""}`;
+ $("#rows").innerHTML=L.map((a,ix)=>{const c=S.sel.has(a.id);return`<div class="grid row${c?" sel":""}${S.open===a.id?" open":""}" data-id="${a.id}" style="--i:${Math.min(ix,14)}"><div class="avw"><div class="av" style="--h:${hue(a.name)}">${esc(a.name[0].toUpperCase())}<img src="/api/icon?id=${a.id}&t=${TOKEN}" loading="lazy" onerror="this.remove()"></div><i class="sb">${ic("check")}</i></div>
+ <div class="nm"><b>${esc(a.name)}</b><small>${esc(a.publisher||"Unknown publisher")}</small></div><div class="c ver">${esc(a.version||"—")}</div><div class="c" data-sz="${a.id}">${fmtSize(a.size)}</div><div class="c dt">${fmtDate(a.date)}</div>${badge(a)}${a.src==="Driver"||a.blocked?"":`<button class="qa" data-qa="${a.id}" title="Uninstall ${esc(a.name)}">${ic("trash")}Uninstall</button>`}</div>`}).join("")||`<div class="empty">${ic("search")}<b>${S.filter==="Driver"&&S.drvLoading?"Reading drivers…":"Nothing matches"}</b><span>${S.q?"Try a different name or publisher.":"No programs in this view."}</span>${S.q||S.filter!=="all"?`<button class="btn" data-clear>Clear search &amp; filters</button>`:""}</div>`;
+ paintChips();bar()}
+$("#head").onclick=e=>{const s=e.target.closest("[data-s]");if(!s)return;const k=s.dataset.s;S.dir=S.sort===k?-S.dir:(k==="size"||k==="date"?-1:1);S.sort=k;renderPrograms(true)};
+function paintChips(){const L=visible(),tot=L.reduce((x,a)=>x+(a.size||0),0);
+ $("#srcChips").innerHTML=[["all","All"],["User","Installed by you"],["Store","Store"],["Microsoft","Microsoft"]].map(([k,l])=>`<button class="chip${S.filter===k?" on":""}" data-f="${k}">${l}<em>${S.apps.filter(a=>matches(a,k)).length}</em></button>`).join("")+`<span class="tot">${tot?fmtSize(tot)+" shown":""}</span>`}
+$("#srcChips").onclick=e=>{const c=e.target.closest("[data-f]");if(!c)return;S.filter=c.dataset.f;renderPrograms(true)};
+$("#rows").onclick=e=>{if(e.target.closest("[data-clear]")){S.q="";S.filter="all";$("#q").value="";renderPrograms(true);return}
+ const qa=e.target.closest("[data-qa]");if(qa){run([qa.dataset.qa],false);return}
+ const r=e.target.closest(".row");if(!r)return;const id=r.dataset.id;
+ if(S.selecting){S.sel.has(id)?S.sel.delete(id):S.sel.add(id);r.classList.toggle("sel",S.sel.has(id));bar()}else openDrawer(id)};
+function bar(){const b=$("#selbar"),show=S.page==="programs"&&!!S.selecting;b.classList.toggle("on",show);if(!show)return;
+ const n=S.sel.size,vis=visible(),sz=[...S.sel].reduce((s,id)=>s+(S.apps.find(a=>a.id===id)?.size||0),0),all=n&&n===vis.length;
+ b.innerHTML=n?`<b>${n} selected</b>${sz?`<span class="mut">${fmtSize(sz)}</span>`:""}<button class="btn" id="bAll">${all?"Select none":"Select all"}</button><button class="btn bad" id="bU">${ic("trash")}Uninstall</button><button class="btn" id="bQ">${ic("zap")}Quiet</button><button class="btn ibtn" id="bC" title="Exit select mode">${ic("x")}</button>`
+  :`<span>${ic("select",18)}</span><b>Select mode</b><span class="mut">Click programs to select them</span><button class="btn" id="bAll">Select all</button><button class="btn ibtn" id="bC" title="Exit select mode">${ic("x")}</button>`;
+ $("#bAll").onclick=()=>{if(all)S.sel.clear();else vis.forEach(a=>S.sel.add(a.id));renderPrograms()};$("#bC").onclick=()=>setSelect(false);
+ if(n){$("#bU").onclick=()=>run([...S.sel],false);$("#bQ").onclick=()=>run([...S.sel],true)}}
+$("#csv").onclick=()=>{const L=visible(),q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
+ const t="\ufeffName,Publisher,Version,Size,Installed,Source,Type,Location\n"+L.map(a=>[a.name,a.publisher,a.version,fmtSize(a.size),a.date||"",a.src,a.kind,a.loc].map(q).join(",")).join("\n");
+ toast("Choose where to save the file…");api("/api/save_csv",{text:t}).then(r=>{if(r.path)toast("Saved "+L.length+" programs to "+r.path)}).catch(()=>toast("Couldn't save the file"))};
+
+/* ---------- drawer ---------- */
+function openDrawer(id){const a=S.apps.find(x=>x.id===id);if(!a)return;const d=$("#drawer");
+ if(d.classList.contains("on")&&S.open===id){closeDrawer();return}
+ S.open=id;$$(".row.open").forEach(r=>r.classList.remove("open"));const row=$(`.row[data-id="${id}"]`);if(row)row.classList.add("open");
+ const store=a.kind==="Store",drv=a.kind==="Driver",plain=!store&&!drv,field=(l,v)=>v?`<div><small>${l}</small>${v}</div>`:"";
+ const top=a.blocked?`<div class="note">${ic("shield",16)}<span>Windows needs this driver to start, so Purge won't remove it.</span></div>`:`${drv&&a.warn?`<div class="note warn">${ic("shield",16)}<span>${esc(a.warn)}</span></div>`:""}<button class="btn bad" data-a="u">${ic("trash")}${drv?"Remove driver":"Uninstall"}</button>`;
+ d.innerHTML=`<button class="x" id="dx">${ic("x")}</button><div class="av" style="--h:${hue(a.name)};width:64px;height:64px;font-size:26px;border-radius:18px">${esc(a.name[0].toUpperCase())}<img src="/api/icon?id=${a.id}&t=${TOKEN}" loading="lazy" onerror="this.remove()"></div>
+ <h2 style="margin-top:16px;font-size:22px">${esc(a.name)}</h2><div style="color:var(--mut);margin-top:4px">${esc(a.publisher||"Unknown publisher")}</div><div style="margin-top:10px">${badge(a)}</div>
+ <div class="kv">${field("Version",esc(a.version))}${field("Size",a.size?fmtSize(a.size):"")}${field(drv?"Driver date":"Installed",a.date?`${a.date} · ${fmtDate(a.date)}`:"")}${plain?field("Type",esc(a.kind)):""}${field("Install location",esc(a.loc))}${a.url?field("Website",`<a href="#" data-a="w2" style="color:var(--a1)">${esc(a.url)}</a>`):""}${drv?field("Used by",esc((a.comments||"").replace(/^Used by:\s*/,""))):field("Notes",esc(a.comments))}${field(drv?"Driver package":store?"Package":"Registry entry",esc(a.reg))}</div>
+ <div class="acts">${top}${a.quiet&&plain?`<button class="btn" data-a="q">${ic("zap")}Quiet uninstall</button>`:""}
+ ${a.loc?`<button class="btn" data-a="f">${ic("folder")}Open install folder</button>`:""}${a.url?`<button class="btn" data-a="w">${ic("globe")}Open website</button>`:""}${plain?`<button class="btn" data-a="r">${ic("key")}Show in Registry Editor</button><button class="btn" data-a="x">${ic("ban")}Force uninstall…</button><button class="btn" data-a="b">${ic("shield")}Remove broken entry + scan</button>`:""}</div>`;
+ d.classList.add("on");document.body.classList.add("dopen");$("#dx").onclick=closeDrawer;
+ d.onclick=async e=>{const b=e.target.closest("[data-a]");if(!b)return;const k=b.dataset.a;
+  if(k==="u")run([id],false);else if(k==="q")run([id],true);
+  else if(k==="f")api("/api/open",{id,what:"folder"});else if(k==="r")api("/api/open",{id,what:"regedit"});
+  else if(k==="w"||k==="w2"){e.preventDefault();api("/api/open",{id,what:"site"}).then(()=>toast("Opening website…")).catch(()=>toast("Couldn't open the website"))}
+  else if(k==="x"){closeDrawer();forceApp(a)}
+  else if(k==="b"&&await ask("Remove broken entry?","This deletes only the program's listing from Windows' installed-programs list (use it when the app is already gone). No files are touched.","Remove")){
+   const r=await api("/api/remove_entry",{id});if(r.ok){closeDrawer();await load();scanOnly([id])}else toast("Couldn't remove: "+r.msg)}}}
+function closeDrawer(){$("#drawer").classList.remove("on");document.body.classList.remove("dopen");S.open=null;$$(".row.open").forEach(r=>r.classList.remove("open"))}
+
+/* ---------- dialogs ---------- */
+function dialog(title,body,acts=[]){const o=document.createElement("div");o.className="ov";
+ o.innerHTML=`<div class="dlg"><h2>${title}</h2><div class="body">${body}</div><div class="ac"></div></div>`;document.body.append(o);
+ const m={el:o,close:()=>o.remove(),set(a){const c=$(".ac",o);c.innerHTML="";a.forEach(x=>{const b=document.createElement("button");b.className="btn "+(x.k||"");b.innerHTML=x.l;b.onclick=x.f;c.append(b)})}};m.set(acts);return m}
+const ask=(t,b,ok="Continue")=>new Promise(res=>{const m=dialog(esc(t),`<div style="white-space:pre-line">${esc(b)}</div>`,[{l:"Cancel",f:()=>{m.close();res(false)}},{l:ok,k:"pri",f:()=>{m.close();res(true)}}])});
+
+/* ---------- advanced scan (shared by the uninstall window and Force Uninstall) ---------- */
+const GROUPS=["Installed programs","Running processes","Services","Drivers","Scheduled tasks","Startup items","Shortcuts","Context menu","Firewall rules","Files & folders","Registry keys","Registry values"];
+const pct=j=>j.total?Math.min(99,Math.round(j.step/j.total*100)):0;
+const GI={"Installed programs":"box","Running processes":"zap","Services":"sliders","Drivers":"chip","Scheduled tasks":"clock","Startup items":"bolt","Shortcuts":"select","Context menu":"list","Firewall rules":"shield","Files & folders":"folder","Registry keys":"key","Registry values":"key"};
+function renderPlan(root,items,sel,onChange){const g={};items.forEach(i=>(g[i.group]=g[i.group]||[]).push(i));
+ const row=i=>`<div class="rrow" data-i="${i.id}"><div class="chk">${ic("check")}</div><div class="ri">${ic(GI[i.group]||"box")}</div><div><b>${esc(i.label)}${i.warn?`<span class="tagw">Review</span>`:""}</b><small>${esc(i.detail)}${i.size?" · "+fmtSize(i.size):""}</small>${i.warn?`<small class="wm">⚠ ${esc(i.warn)}</small>`:""}</div></div>`;
+ root.innerHTML=`<div class="ps"><div><b class="psn"></b><small class="pss"></small></div><div class="psb"><button data-pa="rec">Recommended</button><button data-pa="all">All</button><button data-pa="none">None</button></div></div>`+
+  GROUPS.filter(k=>g[k]).map(k=>`<div class="pg2" data-g="${k}"><div class="gh"><span class="gi">${ic(GI[k]||"box")}</span><span class="gt">${k}</span><em class="gn"></em><div class="chk gchk">${ic("check")}</div>${ic("chev").replace('class="i"','class="i gc"')}</div><div class="gb">${g[k].map(row).join("")}</div></div>`).join("");
+ const sync=()=>{$$(".rrow",root).forEach(r=>{const on=sel.has(r.dataset.i);r.classList.toggle("off",!on);$(".chk",r).classList.toggle("on",on)});
+  $$(".pg2",root).forEach(p=>{const ids=g[p.dataset.g].map(i=>i.id),n=ids.filter(id=>sel.has(id)).length,c=$(".gchk",p);c.classList.toggle("on",n===ids.length);c.classList.toggle("part",n>0&&n<ids.length);$(".gn",p).textContent=n+"/"+ids.length});
+  const sz=items.reduce((a,i)=>a+(sel.has(i.id)?(i.size||0):0),0);$(".psn",root).textContent=`${sel.size} of ${items.length} selected`;$(".pss",root).textContent=sz?`${fmtSize(sz)} will be freed`:"Nothing to free yet";onChange&&onChange()};
+ root.onclick=e=>{const pa=e.target.closest("[data-pa]");
+  if(pa){const k=pa.dataset.pa;sel.clear();items.forEach(i=>{if(k==="all"||(k==="rec"&&i.checked))sel.add(i.id)});sync();return}
+  const gc=e.target.closest(".gchk");if(gc){const ids=g[gc.closest(".pg2").dataset.g].map(i=>i.id),all=ids.every(id=>sel.has(id));ids.forEach(id=>all?sel.delete(id):sel.add(id));sync();return}
+  const gh=e.target.closest(".gh");if(gh){gh.parentNode.classList.toggle("closed");return}
+  const r=e.target.closest(".rrow");if(r){const id=r.dataset.i;sel.has(id)?sel.delete(id):sel.add(id);sync()}};
+ sync()}
+async function advScanRun(body,tick){const r=await api("/api/adv/scan",body);if(r.error)return{error:r.error};return waitJob(r.job,tick)}
+async function applyRun(plan,ids,tick){const r=await api("/api/adv/apply",{plan,ids});return waitJob(r.job,tick)}
+const mkStatus=m=>(t,s,p)=>{$("#uStat b",m.el).textContent=t;$("#uStat small",m.el).textContent=s||"";if(p!=null)$("#uStat .prog i",m.el).style.width=p+"%"};
+const uSkeleton=(top,opts)=>`${top}<div class="ustat" id="uStat"><b>Ready</b><small>Choose what happens after the uninstaller finishes.</small><div class="prog"><i></i></div></div>${opts}<div id="uPlan" class="res" style="margin-top:12px;display:none"></div>`;
+
+/* scan the PC for what an uninstalled program left behind, then clean it (automatically or after review) */
+async function scanPhase(m,ids,auto,status){
+ ids=ids.filter(id=>{const a=S.apps.find(x=>x.id===id);return !a||!["Store","Driver"].includes(a.kind)});
+ if(!ids.length){status("All clean ✓","Nothing to scan.",100);return"done"}
+ status("Advanced scan","Looking through files, shortcuts, services, drivers, right-click menu entries, firewall rules, scheduled tasks, startup items and the registry…",2);
+ let j;try{j=await advScanRun({mode:"apps",ids},t=>status("Advanced scan · "+(t.phase||""),`${t.found||0} found so far`,pct(t)))}catch(e){j={error:e.message}}
+ if(j.error){status("Scan failed",j.error,0);return"done"}
+ if(!j.items.length){status("All clean ✓","Nothing was left behind on this PC.",100);return"done"}
+ const sel=new Set(j.items.filter(i=>i.checked).map(i=>i.id));
+ const clean=async pick=>{m.set([]);status("Cleaning up…","Removing what you selected",3);
+  const d=await applyRun(j.plan,pick,t=>status("Cleaning up…",t.label||"",Math.max(3,pct(t))));
+  status(d.failed?"Cleaned — some items remain":"All clean ✓",`${d.ok} item${d.ok===1?"":"s"} removed${d.freed?" · freed "+fmtSize(d.freed):""}${d.failed?` · ${d.failed} ${IS_ADMIN?"in use or protected by Windows":"in use or need administrator rights"}`:""}`,100);
+  $("#uPlan",m.el).style.display="none";m.set([{l:"Done",k:"pri",f:m.close}])};
+ if(auto){await clean([...sel]);return"done"}
+ status("Review what was found",`${j.items.length} item${j.items.length===1?"":"s"} left behind. Untick anything you want to keep.`,100);
+ const root=$("#uPlan",m.el);root.style.display="";
+ const upd=()=>m.set([{l:"Skip",f:m.close},{l:`Delete selected (${sel.size})`,k:"bad",f:()=>clean([...sel])}]);
+ renderPlan(root,j.items,sel,upd);upd();return"review"}
+function scanOnly(ids){const m=dialog("Advanced scan",uSkeleton("",""),[]);scanPhase(m,ids,!!S.set.autoclean,mkStatus(m)).then(r=>{if(r!=="review")m.set([{l:"Done",k:"pri",f:m.close}])})}
+
+/* the uninstall window: Ready -> uninstall -> advanced scan -> review / auto clean-up */
+async function run(ids,quiet){let list=ids.map(id=>S.apps.find(a=>a.id===id)).filter(Boolean);const prot=list.filter(a=>a.blocked);if(prot.length){toast(`${prot.length} protected driver${prot.length>1?"s":""} skipped — Windows needs ${prot.length>1?"them":"it"}`);list=list.filter(a=>!a.blocked)}if(!list.length)return;closeDrawer();
+ const o={adv:S.set.autoscan!==false,auto:!!S.set.autoclean};
+ const cards=list.map(a=>`<div class="pi" data-p="${a.id}"><div class="av" style="--h:${hue(a.name)};width:38px;height:38px;font-size:15px;border-radius:11px">${esc(a.name[0].toUpperCase())}<img src="/api/icon?id=${a.id}&t=${TOKEN}" onerror="this.remove()"></div><div style="flex:1;min-width:0"><b>${esc(a.name)}</b><small>${fmtSize(a.size)} · ${a.kind}</small></div><span class="dot"></span></div>`).join("");
+ const drvs=list.filter(a=>a.kind==="Driver"),noScan=list.every(a=>["Store","Driver"].includes(a.kind)),warnHtml=drvs.length?`<div class="note warn" style="margin-bottom:10px">${ic("shield",16)}<span>${esc(drvs[0].warn||"Windows switches the device back to a basic driver.")}${drvs.length>1?" The same goes for the other drivers you selected.":""}</span></div>`:"";
+ const optsHtml=noScan?"":`<div id="uOpts"><div class="tog" data-k="adv"><div>Advanced scan<small>Search the whole PC for leftover files, shortcuts, services, scheduled tasks and registry entries</small></div><div class="sw"></div></div><div class="tog" data-k="auto"><div>Clean up automatically<small>Remove everything the scan finds, without asking first</small></div><div class="sw"></div></div></div>`;
+ const m=dialog(list.length>1?`Uninstall ${list.length} programs`:"Uninstall",uSkeleton(warnHtml+`<div id="uList">${cards}</div>`,optsHtml),[]);
+ const status=mkStatus(m),st=(id,c,msg)=>{const e=$(`[data-p="${id}"]`,m.el);if(e){e.className="pi "+c;if(msg!=null)$("small",e).textContent=msg}};
+ if(noScan){o.adv=false;o.auto=false}
+ const paint=()=>{const s=$$("#uOpts .sw",m.el);if(s.length){s[0].classList.toggle("on",o.adv);s[1].classList.toggle("on",o.auto)}};paint();
+ if(!noScan)$("#uOpts",m.el).onclick=e=>{const t=e.target.closest(".tog");if(!t)return;const k=t.dataset.k;o[k]=!o[k];if(k==="auto"&&o.auto)o.adv=true;if(k==="adv"&&!o.adv)o.auto=false;paint()};
+ const start=async()=>{m.set([]);if(!noScan){$("#uOpts",m.el).style.display="none";
+  S.set.autoscan=o.adv;S.set.autoclean=o.auto;api("/api/settings",{autoscan:o.adv,autoclean:o.auto}).catch(()=>{})}
+  if(S.set.restore){status("Creating a restore point…","",3);try{toast((await api("/api/restore",{})).msg)}catch(e){}}
+  const gone=[],bad=[];
+  for(let i=0;i<list.length;i++){const a=list[i];st(a.id,"run");
+   status(`Uninstalling ${a.name}…`,list.length>1?`Program ${i+1} of ${list.length} — follow its window if one appears`:"Follow the uninstaller's window if one appears",Math.round(i/list.length*90)+3);
+   try{const{job}=await api("/api/uninstall",{id:a.id,quiet});m.set([{l:"Stop waiting",f:()=>api("/api/job_cancel",{id:job})}]);const j=await waitJob(job,t=>{if(t.note)status(`Uninstalling ${a.name}…`,t.note)});m.set([]);if(j.removed){gone.push(a.id);st(a.id,"ok","Removed"+(j.reboot?" — restart Windows to finish":""))}else{bad.push({a,msg:j.msg});st(a.id,"bad",j.msg||"Not removed")}}catch(e){bad.push({a,msg:e.message});st(a.id,"bad",e.message)}}
+  S.sel.clear();gone.forEach(id=>{const r=$(`.row[data-id="${id}"]`);if(r)r.classList.add("gone")});if(gone.length)await sleep(420);await load();
+  const fb=(bad.map(b=>b.a).find(a=>!["Store","Driver"].includes(a.kind)));
+  const tail=()=>m.set([...(fb?[{l:"Force uninstall…",k:"bad",f:()=>{m.close();forceApp(fb)}}]:[]),{l:"Done",k:"pri",f:m.close}]);
+  if(bad.length)status(`${bad.length} not removed`,bad[0].msg||"",100);
+  if(gone.length&&o.adv){const r=await scanPhase(m,gone,o.auto,status);if(r==="review")return;if(bad.length)toast(`${bad.length} not removed — try Force uninstall`)}
+  else if(gone.length&&!bad.length)status("Uninstalled ✓",`${gone.length} program${gone.length===1?"":"s"} removed`,100);
+  tail()};
+ m.set([{l:"Cancel",f:m.close},{l:"Uninstall",k:"bad",f:start}]);
+ if(S.set.confirm===false)start()}
+
+/* ---------- startup / history / settings ---------- */
+async function loadStartup(){const r=await api("/api/startup");
+ $("#startList").innerHTML=r.items.map(x=>`<div class="hrow" style="gap:16px"><div class="st" style="color:${x.enabled?"var(--ok)":"var(--mut)"}">${ic("bolt")}<img src="${fIcon(x.cmd)}" loading="lazy" onerror="this.remove()" style="${x.enabled?"":"filter:grayscale(1);opacity:.45"}"></div>
+ <div style="min-width:0"><b>${esc(x.name)}</b><small>${esc(x.cmd)}</small></div><span class="t">${x.scope}</span>
+ <div class="sw${x.enabled?" on":""}" data-tog="${esc(x.id)}" title="${x.enabled?"Enabled — click to disable":"Disabled — click to enable"}" style="margin-left:10px"></div>
+ <button class="btn bad" data-d="${esc(x.id)}" style="padding:8px 12px">${ic("x")}</button></div>`).join("")||'<div class="empty">No startup entries found.</div>';
+ $$("[data-tog]",$("#startList")).forEach(sw=>sw.onclick=async()=>{const enable=!sw.classList.contains("on");
+  const d=await api("/api/startup_toggle",{id:sw.dataset.tog,enable});if(d.ok)toast(enable?"Enabled — will launch at startup":"Disabled — won't launch at startup");else toast("Failed: "+d.msg);loadStartup()});
+ $$("[data-d]",$("#startList")).forEach(b=>b.onclick=async()=>{if(!await ask("Remove startup entry?","This deletes the entry entirely instead of just disabling it. The program itself stays installed. You can also use the switch to disable without deleting.","Remove"))return;
+  const d=await api("/api/startup_del",{id:b.dataset.d});toast(d.ok?"Entry removed":"Failed: "+d.msg);loadStartup()})}
+async function loadHistory(){const r=await api("/api/history"),lab={uninstall:"Uninstalled",clean:"Leftover cleanup",entry:"Broken entry removed",registry:"Registry cleanup",force:"Force uninstall",update:"Windows update removal"};
+ $("#histList").innerHTML=r.items.map(x=>`<div class="hrow"><div class="st ${x.ok?"ok":"bad"}">${ic(x.ok?"check":"x")}</div><div><b>${esc(x.name)}</b><small>${lab[x.type]||x.type}${x.type==="clean"?` · ${x.count} items`:""}${x.size?" · "+fmtSize(x.size):""}${x.ok?"":" · incomplete"}</small></div><span class="t">${x.t}</span></div>`).join("")||'<div class="empty">Nothing here yet.</div>'}
+$("#clearHist").onclick=async()=>{await api("/api/history_clear",{});loadHistory()};
+const THEMES=[["midnight", "Midnight", "Deep black, crimson glow"], ["aurora", "Aurora", "Emerald and teal on dark"], ["ocean", "Ocean", "Navy and electric blue"], ["violet", "Violet Night", "Purple and magenta on dark"], ["ember", "Ember", "Warm amber on dark"], ["light", "Light", "Clean and bright"], ["paper", "Paper", "Warm cream light"], ["system", "Match system", "Follows Windows: Midnight at night, Light by day"]];
+$("#btnSet").onclick=()=>{if($("#setDlg"))return;
+ const KEYS=["theme","motion","compact","confirm","autoscan","autoclean","restore"],val=(o,k)=>k==="theme"?(!o.theme||o.theme==="dark"?"midnight":o.theme):k==="motion"?o.motion!==false:!!o[k];
+ const saved={},draft={};KEYS.forEach(k=>saved[k]=draft[k]=val(S.set,k));
+ const dirty=()=>KEYS.some(k=>draft[k]!==saved[k]);
+ const TG=[["Appearance","palette",[["motion","zap","Smooth animations","Hover, click and slide effects. Turn off for a calmer, faster feel"],["compact","list","Compact program list","Smaller rows so more programs fit on screen"]]],
+  ["Uninstalling","trash",[["confirm","list","Show the uninstall window first","Choose options before each uninstall. Off starts the uninstaller straight away"],["autoscan","search","Advanced scan after uninstalling","Looks for leftover files, services, drivers, right-click entries and registry keys"],["autoclean","trash","Delete leftovers automatically","Removes what the scan finds without asking. Needs the advanced scan",1],["restore","shield","Create a restore point first","Lets you roll back with Windows"+(IS_ADMIN?"":" — needs administrator rights")]]]];
+ const card=([k,l,d])=>`<button class="th${draft.theme===k?" on":""}" data-th="${k}"><div class="thp${k==="system"?" sys":""}">${k==="system"?`<div data-theme="midnight"><i class="s"></i><div class="m"><b></b><b></b><u></u></div></div><div data-theme="light"><i class="s"></i><div class="m"><b></b><b></b><u></u></div></div>`:`<div data-theme="${k}" style="display:flex;flex:1;background:var(--bg)"><i class="s"></i><div class="m"><b></b><b></b><u></u></div></div>`}<span class="tck">${ic("check")}</span></div><span class="tl">${l}</span><small>${d}</small></button>`;
+ const tog=([k,i,t,d,dep])=>`<div class="tog${dep&&!draft.autoscan?" dis":""}" data-k="${k}"><div class="ti">${ic(i)}</div><div><b>${t}</b><small>${d}</small></div><div class="sw${draft[k]?" on":""}"></div></div>`;
+ const m=dialog("Settings",`<div class="sh">${ic("palette")}Theme</div><div class="themes">${THEMES.map(card).join("")}</div>${TG.map(([h,i,L])=>`<div class="sh" style="margin-top:20px">${ic(i)}${h}</div>${L.map(tog).join("")}`).join("")}<div class="sh" style="margin-top:20px">${ic("shield")}About</div><div class="card" style="padding:14px 16px;font-size:13px;color:var(--mut);line-height:1.5">Purge · original software uninstaller. Nothing leaves this PC.</div>`);
+ const dlg=m.el.querySelector(".dlg");dlg.id="setDlg";dlg.classList.add("wide");
+ const preview=()=>{["theme","motion","compact"].forEach(k=>S.set[k]=draft[k]);applyLook()};
+ const revert=()=>{["theme","motion","compact"].forEach(k=>S.set[k]=saved[k]);applyLook()};
+ const ac=m.el.querySelector(".ac");let closing=false;
+ const foot=()=>{const d=dirty();ac.innerHTML=closing?`<span class="sst d"><i></i>Save your changes before closing?</span><button class="btn" id="sKeep">Keep editing</button><button class="btn bad" id="sDisc">Discard</button><button class="btn pri" id="sSaveC">Save &amp; close</button>`:`<span class="sst${d?" d":""}"><i></i>${d?"Unsaved changes":"All changes saved"}</span><button class="btn" id="sDisc"${d?"":" disabled"}>Discard</button><button class="btn pri" id="sSave"${d?"":" disabled"}>Save settings</button>`;
+  const $b=id=>ac.querySelector(id);
+  if($b("#sKeep"))$b("#sKeep").onclick=()=>{closing=false;foot()};
+  if($b("#sDisc"))$b("#sDisc").onclick=()=>{revert();if(closing){end()}else{KEYS.forEach(k=>draft[k]=saved[k]);m.el.querySelectorAll(".tog").forEach(t=>{const k=t.dataset.k;$(".sw",t).classList.toggle("on",!!draft[k]);if(k==="autoclean")t.classList.toggle("dis",!draft.autoscan)});m.el.querySelectorAll(".th").forEach(t=>t.classList.toggle("on",t.dataset.th===draft.theme));foot()}};
+  if($b("#sSave"))$b("#sSave").onclick=save;if($b("#sSaveC"))$b("#sSaveC").onclick=async()=>{if(await save())end()}};
+ const end=()=>{document.removeEventListener("keydown",esc2,true);m.close()};
+ const tryClose=()=>{if(dirty()){closing=true;foot()}else end()};
+ const esc2=e=>{if(e.key==="Escape"){e.stopPropagation();tryClose()}};document.addEventListener("keydown",esc2,true);
+ async function save(){const diff={};KEYS.forEach(k=>{if(draft[k]!==saved[k])diff[k]=draft[k]});
+  try{await api("/api/settings",diff);Object.assign(S.set,diff);Object.assign(saved,diff);closing=false;foot();toast("Settings saved");return true}catch(e){toast("Couldn't save settings");return false}}
+ const x=document.createElement("button");x.className="dx";x.title="Close";x.innerHTML=ic("x");x.onclick=tryClose;dlg.appendChild(x);
+ m.el.addEventListener("mousedown",e=>{if(e.target===m.el)tryClose()});
+ m.el.addEventListener("click",e=>{const t=e.target.closest(".tog");if(t&&!t.classList.contains("dis")){const k=t.dataset.k;draft[k]=!draft[k];$(".sw",t).classList.toggle("on",draft[k]);
+   if(k==="autoscan"){if(!draft.autoscan){draft.autoclean=false;const c=m.el.querySelector('[data-k="autoclean"]');$(".sw",c).classList.remove("on")}m.el.querySelector('[data-k="autoclean"]').classList.toggle("dis",!draft.autoscan)}
+   if(k==="motion"||k==="compact")preview();foot();return}
+  const th=e.target.closest(".th");if(th){draft.theme=th.dataset.th;m.el.querySelectorAll(".th").forEach(c=>c.classList.toggle("on",c===th));preview();foot()}});
+ foot()};
+
+/* ---------- shared bits ---------- */
+let dead=false;
+async function waitJob(id,tick){let j,n=0;do{await sleep(n++<3?150:450);j=await api("/api/job?id="+id);tick&&tick(j)}while(j.state==="running");return j}
+const fIcon=p=>`/api/fileicon?p=${encodeURIComponent(p)}&t=${TOKEN}`;
+function overlay(title,text){const o=document.createElement("div");o.className="ov";o.style.zIndex=300;
+ o.innerHTML=`<div class="dlg" style="text-align:center;align-items:center"><img src="/logo.png" style="width:64px;border-radius:18px;margin-bottom:12px"><h2>${title}</h2><div class="body">${text}</div></div>`;document.body.append(o)}
+
+/* ---------- force uninstall ---------- */
+const F={mode:"file"};
+function fStep(n){[1,2,3].forEach(i=>$("#fs"+i).className="step"+(i===n?" on":i<n?" done":""))}
+function fCheck(){$("#fGo").disabled=!$("#fPath").value.trim()}
+function fMode(md){F.mode=md;$$("#fMode button").forEach(b=>b.classList.toggle("on",b.dataset.m===md));fCheck();
+ $("#fPathL").textContent=md==="file"?"File to remove":"Program folder to remove";
+ $("#fPath").placeholder=md==="file"?"C:\\Users\\you\\Downloads\\program.exe":"C:\\Program Files\\OldProgram";
+ $("#fBrowse").textContent=md==="file"?"Choose file…":"Choose folder…";
+ $("#fHint").textContent=md==="file"?"Removes just this file and everything it left behind on the PC: running processes, shortcuts, startup items, scheduled tasks, settings and registry entries. The folder it sits in is never deleted unless you tick it.":"Removes the whole program folder and everything it left behind on the PC. Personal folders like Downloads, Desktop or Documents are refused."}
+$("#fMode").onclick=e=>{const b=e.target.closest("button");if(b)fMode(b.dataset.m)};
+$("#fBrowse").onclick=async()=>{toast("Choose it in the window that opened…");const r=await api("/api/pick",{kind:F.mode==="file"?"file":"folder"});
+ if(r.path){$("#fPath").value=r.path;if(!$("#fName").value){const leaf=r.path.split("\\").filter(Boolean).pop()||"";$("#fName").value=F.mode==="file"?leaf.replace(/\.[^.]+$/,""):leaf}fCheck()}};
+$("#fPath").oninput=fCheck;$("#fGo").onclick=()=>fStart({mode:F.mode,name:$("#fName").value,path:$("#fPath").value});
+function fReset(){$("#fOut").innerHTML="";$("#fcard").style.display="";fStep(1)}
+function forceApp(a){go("force");fStart({mode:"apps",ids:[a.id],name:a.name})}
+const FPH=["Installed programs","Running processes","Services and drivers","Driver packages","Startup items","Scheduled tasks","Shortcuts","Right-click menu","Firewall rules","Files & folders","Registry"];
+const fPhaseList=cur=>FPH.map((p,i)=>`<li class="${i<cur?"done":i===cur?"run":""}"><i>${i<cur?ic("check"):""}</i>${p}</li>`).join("");
+async function fStart(body){$("#fcard").style.display="none";fStep(2);
+ $("#fOut").innerHTML=`<div class="card fscan"><div class="row3"><div class="spin"></div><div><b id="fsT" style="font-size:16px">Scanning your PC…</b><div style="color:var(--mut);font-size:12.5px;margin-top:2px" id="fsS">Starting…</div></div></div><div class="prog"><i id="fsB"></i></div><ul class="fph" id="fPh">${fPhaseList(0)}</ul></div>`;
+ let cur=0,j;try{j=await advScanRun(body,t=>{const k=FPH.indexOf(t.phase);if(k>=0)cur=k;$("#fsS").textContent=`${t.found||0} found so far · ${t.phase||"starting"}`;$("#fsB").style.width=Math.max(2,pct(t))+"%";$("#fPh").innerHTML=fPhaseList(cur)})}catch(e){j={error:e.message}}
+ if(j.error){$("#fOut").innerHTML=`<div class="card"><b style="color:var(--warn)">⚠ ${esc(j.error)}</b><div style="margin-top:14px"><button class="btn" id="fBack">Back</button></div></div>`;$("#fBack").onclick=fReset;return}
+ fReview(j)}
+function fReview(r){fStep(2);const sel=new Set(r.items.filter(i=>i.checked).map(i=>i.id)),cats=new Set(r.items.map(i=>i.group)).size;
+ const tile=(id,n,l)=>`<div class="t2"><b id="${id}">${n}</b><small>${l}</small></div>`;
+ $("#fOut").innerHTML=`<div class="card"><div class="row3"><div class="fico sm">${ic("box")}</div><div style="min-width:0"><b style="font-size:16px">${esc(r.name||"Target")}</b><div style="color:var(--mut);font-size:12.5px;margin-top:2px">${r.items.length?`${r.items.length} item${r.items.length===1?"":"s"} found across ${cats} categor${cats===1?"y":"ies"}. Untick anything you want to keep.`:"Nothing found."}</div></div></div>
+  ${(r.notes||[]).map(n=>`<div class="note warn" style="margin-top:12px">${ic("shield",16)}<span>${esc(n)}</span></div>`).join("")}
+  ${r.items.length?`<div class="fsum">${tile("fsN",r.items.length,"found")}${tile("fsSel",sel.size,"selected")}${tile("fsSz","—","to free")}${tile("fsC",cats,"categories")}</div>`:`<div style="margin-top:12px;color:var(--mut)">No processes, files, shortcuts, services, tasks or registry entries are tied to it.</div>`}</div>
+  ${r.items.length?`<div class="res" id="fList"></div>`:""}<div class="row3" style="margin-top:16px"><button class="btn" id="fBack">${ic("chev")}Back</button><button class="btn bad" id="fRun" style="margin-left:auto"></button></div>`;
+ $("#fBack").onclick=fReset;if(!r.items.length){$("#fRun").style.display="none";return}
+ const upd=()=>{const b=$("#fRun");b.innerHTML=`${ic("trash")}Force remove (${sel.size})`;b.disabled=!sel.size;$("#fsSel").textContent=sel.size;const sz=r.items.reduce((a,i)=>a+(sel.has(i.id)?(i.size||0):0),0);$("#fsSz").textContent=sz?fmtSize(sz):"—"};
+ renderPlan($("#fList"),r.items,sel,upd);$("#fRun").onclick=()=>fRun(r,[...sel])}
+async function fRun(r,ids){if(!ids.length)return;
+ if(!await ask(`Force remove ${ids.length} item${ids.length===1?"":"s"}?`,"Running programs will be stopped, and the selected files, shortcuts, services, tasks and registry entries deleted. This can't be undone.","Remove"))return;
+ fStep(3);$("#fOut").innerHTML=`<div class="card"><b id="fpT">Starting…</b><div class="prog"><i id="fpB"></i></div></div>`;
+ const d=await applyRun(r.plan,ids,t=>{$("#fpB").style.width=Math.max(2,pct(t))+"%";$("#fpT").textContent=t.label||""});const log=d.log||[];
+ $("#fOut").innerHTML=`<div class="card"><div class="row3"><div class="st ${d.failed||d.error?"bad":"ok"}">${ic(d.failed||d.error?"x":"check")}</div><div><b style="font-size:16px">${d.error?esc(d.error):d.failed?"Cleaned — some items remain":"All clean ✓"}</b><div style="color:var(--mut);font-size:12.5px;margin-top:2px">${d.failed?(IS_ADMIN?"Items in use, or protected by Windows, were left alone.":"Items in use, or needing administrator rights, were left alone."):"Everything you selected is gone."}</div></div><button class="btn pri" id="fDone" style="margin-left:auto">Done</button></div>
+  ${d.error?"":`<div class="fsum"><div class="t2 ok"><b>${d.ok}</b><small>removed</small></div><div class="t2${d.failed?" bad":""}"><b>${d.failed}</b><small>couldn't remove</small></div><div class="t2"><b>${d.freed?fmtSize(d.freed):"—"}</b><small>space freed</small></div></div>`}</div>
+  <div class="res">${log.map(l=>`<div class="rrow" style="cursor:default"><div class="st ${l.ok?"ok":"bad"}">${ic(l.ok?"check":"x")}</div><div><b>${esc(l.label)}</b><small>${esc(l.detail)}${l.note?" — "+esc(l.note):""}</small></div></div>`).join("")}</div>`;
+ $("#fDone").onclick=()=>{fReset();$("#fName").value="";$("#fPath").value=""};load()}
+fMode("file");
+
+/* ---------- registry cleaner ---------- */
+const RC={areas:[],on:new Set(),items:[],sel:new Set(),auto:false,scanned:false,busy:false,last:"",solved:0};
+async function rcInit(){const d=await api("/api/reg/areas");RC.areas=d.areas;RC.auto=d.auto;if(!RC.on.size)d.areas.filter(a=>a.on).forEach(a=>RC.on.add(a.id));
+ rcTiles();rcStat(d.last,d.solved);if(RC.auto&&!RC.scanned&&!RC.busy)rcScan()}
+function rcStat(last,solved){if(last!=null)RC.last=last;if(solved!=null)RC.solved=solved;$("#rcStat").textContent=`Last scan: ${RC.last||"never"}  ·  Problems solved: ${RC.solved||0}`}
+function rcTiles(){$("#rcTiles").innerHTML=RC.areas.map(a=>`<div class="tile${RC.on.has(a.id)?" on":""}" data-a="${a.id}"><div class="sw${RC.on.has(a.id)?" on":""}" style="transform:scale(.72);transform-origin:left top;margin-right:-12px"></div><div><b>${esc(a.title)}</b><small>${esc(a.desc)}</small></div></div>`).join("");
+ $("#rcAuto .sw").classList.toggle("on",RC.auto)}
+$("#rcTiles").onclick=e=>{const t=e.target.closest(".tile");if(!t)return;const id=t.dataset.a;RC.on.has(id)?RC.on.delete(id):RC.on.add(id);rcTiles()};
+$("#rcAll").onclick=()=>{RC.areas.forEach(a=>RC.on.add(a.id));rcTiles()};$("#rcNone").onclick=()=>{RC.on.clear();rcTiles()};
+$("#rcSafe").onclick=()=>{RC.on=new Set(RC.areas.filter(a=>a.on).map(a=>a.id));rcTiles()};
+$("#rcAuto").onclick=async()=>{RC.auto=!RC.auto;await api("/api/settings",{rc_auto:RC.auto});rcTiles()};
+$("#rcScan").onclick=rcScan;
+async function rcScan(){if(RC.busy)return;if(!RC.on.size)return toast("Pick at least one area to scan");RC.busy=true;
+ const b=$("#rcScan");b.classList.add("off");b.textContent="Scanning…";$("#rcProg").style.display="";$("#rcProg i").style.width="2%";$("#rcOut").innerHTML="";
+ try{const {job}=await api("/api/reg/scan",{areas:[...RC.on]});
+  const j=await waitJob(job,j=>{if(j.total){$("#rcProg i").style.width=Math.max(2,Math.round(j.step/j.total*100))+"%";b.textContent=`Scanning ${j.area}… ${j.found} found`}});
+  if(j.error)toast(j.error);else{RC.items=j.items;RC.sel=new Set(j.items.map(i=>i.id));RC.scanned=true;rcStat(j.last);rcResults()}}
+ catch(e){toast("Scan failed: "+e.message)}
+ RC.busy=false;b.classList.remove("off");b.textContent="Scan";$("#rcProg").style.display="none"}
+function rcResults(){const L=RC.items;
+ if(!L.length){$("#rcOut").innerHTML=`<div class="card" style="margin-top:14px;text-align:center;padding:40px"><div class="st ok" style="margin:0 auto 12px">${ic("check")}</div><b style="font-size:16px">Your registry looks clean</b><div style="color:var(--mut);margin-top:4px">No problems found in the selected areas.</div></div>`;return}
+ const g={};L.forEach(i=>(g[i.area_title]=g[i.area_title]||[]).push(i));
+ $("#rcOut").innerHTML=`<div class="row3" style="margin:16px 0 4px"><b style="font-size:16px">${L.length} problem${L.length===1?"":"s"} found</b><button class="chip" id="rAll">All</button><button class="chip" id="rNone">None</button>
+  <button class="btn" id="rIgn" style="margin-left:auto">Ignore selected</button><button class="btn bad ${RC.sel.size?"":"off"}" id="rClean">${ic("trash")}Clean (${RC.sel.size})</button></div>
+  <div class="res">${Object.entries(g).map(([t,a])=>`<div class="gh">${esc(t)}<span>${a.length}</span></div>`+a.map(i=>`<div class="rrow" data-i="${i.id}"><div class="chk${RC.sel.has(i.id)?" on":""}">${RC.sel.has(i.id)?ic("check"):""}</div><div><b>${esc(i.desc)}</b><small>${esc(i.loc)}</small>${i.data?`<small style="opacity:.6">${esc(i.data)}</small>`:""}</div></div>`).join("")).join("")}</div>`;
+ $$(".rrow",$("#rcOut")).forEach(e=>e.onclick=()=>{const id=e.dataset.i;RC.sel.has(id)?RC.sel.delete(id):RC.sel.add(id);rcResults()});
+ $("#rAll").onclick=()=>{RC.sel=new Set(L.map(i=>i.id));rcResults()};$("#rNone").onclick=()=>{RC.sel.clear();rcResults()};
+ $("#rIgn").onclick=async()=>{if(!RC.sel.size)return;await api("/api/reg/ignore",{ids:[...RC.sel]});RC.items=RC.items.filter(i=>!RC.sel.has(i.id));RC.sel.clear();rcResults();toast("Added to your ignore list")};
+ $("#rClean").onclick=async()=>{if(!RC.sel.size)return;if(!await ask(`Clean ${RC.sel.size} problem${RC.sel.size===1?"":"s"}?`,"A backup is saved first, so you can undo this from Restore.","Clean"))return;
+  const d=await api("/api/reg/clean",{ids:[...RC.sel]});toast(`Fixed ${d.done}${d.failed?` · ${d.failed} ${IS_ADMIN?"are protected by Windows":"need administrator rights"}`:""} — backup saved`);rcStat(null,d.solved);RC.sel.clear();rcScan()}}
+$("#rcBackups").onclick=async()=>{const m=dialog("Restore","Loading…");
+ const paint=async()=>{const d=await api("/api/reg/backups");$(".body",m.el).innerHTML=d.items.length?d.items.map(b=>`<div class="pi"><div class="st">${ic("clock")}</div><div style="flex:1;min-width:0"><b>${esc(b.t)}</b><small>${b.count} item${b.count===1?"":"s"}${b.titles.length?" · "+esc(b.titles[0]):""}</small></div><button class="btn" data-r="${b.name}">Restore</button><button class="btn bad" data-x="${b.name}" style="padding:10px 12px">${ic("x")}</button></div>`).join(""):"No backups yet. One is saved automatically every time you clean."};
+ await paint();$(".body",m.el).onclick=async e=>{const r=e.target.closest("[data-r]"),x=e.target.closest("[data-x]");
+  if(r){const d=await api("/api/reg/restore",{name:r.dataset.r});toast(d.ok?`Restored ${d.restored} item${d.restored===1?"":"s"}`:(d.msg||`Restored ${d.restored}, ${d.failed} failed`))}
+  if(x){await api("/api/reg/backup_delete",{name:x.dataset.x});paint()}};m.set([{l:"Close",k:"pri",f:m.close}])};
+$("#rcIgnore").onclick=async()=>{const m=dialog("Ignore list","Loading…");
+ const paint=async rm=>{const d=await api("/api/reg/ignored",{remove:rm||[]});$(".body",m.el).innerHTML=d.items.length?d.items.map(i=>`<div class="pi"><div style="flex:1;min-width:0"><b>${esc(i.desc)}</b><small style="word-break:break-all">${esc(i.loc)}</small></div><button class="btn" data-u="${i.id}">Un-ignore</button></div>`).join(""):"Nothing is being ignored."};
+ await paint();$(".body",m.el).onclick=e=>{const u=e.target.closest("[data-u]");if(u)paint([u.dataset.u])};m.set([{l:"Close",k:"pri",f:m.close}])};
+
+/* ---------- windows updates ---------- */
+const U={items:[],sel:new Set(),q:"",loaded:false,selecting:false};
+async function loadUpdates(){$("#upRows").innerHTML='<div class="empty">Reading installed updates…</div>';
+ try{const d=await api("/api/updates");U.items=d.items;U.loaded=true;
+  $("#upVer").textContent=(d.version||"Windows")+" · "+d.items.length+" installed updates"+(d.admin?"":" · restart Purge as administrator to remove updates");renderUpdates()}
+ catch(e){$("#upRows").innerHTML='<div class="empty">Couldn\'t read updates: '+esc(e.message)+'</div>'}}
+function renderUpdates(){const q=U.q,L=U.items.filter(u=>!q||(u.id+" "+u.type+" "+u.by).toLowerCase().includes(q));$("#upCount").textContent=L.length+" shown";$("#ulist").classList.toggle("selecting",!!U.selecting);
+ $("#upRows").innerHTML=L.map((u,ix)=>{const c=U.sel.has(u.kb);return`<div class="grid ug row${c?" sel":""}" data-kb="${u.kb}" style="--i:${Math.min(ix,14)}"><div class="avw upw"><span class="kb">${esc(u.id)}</span><i class="sb">${ic("check")}</i></div><div class="c">${esc(u.type)}</div><div class="c">${u.on?u.on+" · "+fmtDate(u.on):"—"}</div><div class="c">${esc(u.by)}</div><div><button class="btn" data-info="${u.kb}" style="padding:6px 12px" title="Open the Microsoft support page">${ic("globe")}</button></div></div>`}).join("")||'<div class="empty">No updates match.</div>';ubar()}
+$("#upRows").onclick=e=>{const i=e.target.closest("[data-info]");if(i){api("/api/updates/open",{kb:i.dataset.info});return}
+ const r=e.target.closest(".row");if(!r||!U.selecting)return;const k=r.dataset.kb;U.sel.has(k)?U.sel.delete(k):U.sel.add(k);r.classList.toggle("sel",U.sel.has(k));ubar()};
+$("#upQ").oninput=e=>{U.q=e.target.value.toLowerCase();renderUpdates()};$("#upRefresh").onclick=loadUpdates;
+function setUSelect(on){U.selecting=on;if(!on)U.sel.clear();$("#upSel").classList.toggle("on",on);$("#upSel span").textContent=on?"Done":"Select";renderUpdates()}
+$("#upSel").onclick=()=>setUSelect(!U.selecting);
+function ubar(){const n=U.sel.size,b=$("#selbar2"),show=S.page==="updates"&&U.selecting;b.classList.toggle("on",show);if(!show)return;
+ b.innerHTML=n?`<b>${n} selected</b><button class="btn bad" id="uU">${ic("trash")}Uninstall</button><button class="btn ibtn" id="uC" title="Exit select mode">${ic("x")}</button>`:`<span>${ic("select",18)}</span><b>Select mode</b><span class="mut">Click updates to select them</span><button class="btn ibtn" id="uC" title="Exit select mode">${ic("x")}</button>`;
+ if(n)$("#uU").onclick=uRemove;$("#uC").onclick=()=>setUSelect(false)}
+async function uRemove(){const kbs=[...U.sel];if(!await ask(`Uninstall ${kbs.length} update${kbs.length===1?"":"s"}?`,kbs.map(k=>"• KB"+k).join("\n")+"\n\nSome updates are permanent and Windows will refuse to remove them.","Uninstall"))return;
+ const m=dialog("Removing updates",`<div id="upP">Starting…</div>`);const {job}=await api("/api/updates/remove",{kbs});
+ const j=await waitJob(job,j=>{const p=$("#upP");if(p)p.textContent=`Working on ${j.label||""} (${(j.step||0)+1}/${j.total||kbs.length})…`});
+ $(".body",m.el).innerHTML=(j.results||[]).map(r=>`<div class="pi ${r.ok?"ok":"bad"}"><span class="dot"></span><div><b>${esc(r.kb)}</b><small>${esc(r.msg)}</small></div></div>`).join("")||esc(j.error||"Nothing happened");
+ m.set([{l:"Done",k:"pri",f:m.close}]);U.sel.clear();loadUpdates()}
+
+/* ---------- look & feel ---------- */
+addEventListener("keydown",e=>{if(!e.altKey||e.ctrlKey||e.metaKey||$(".ov"))return;const pg=["dash","programs","startup","history","force","registry","updates"][+e.key-1];if(pg){const b=$(`nav button[data-page="${pg}"]`);if(b){e.preventDefault();b.click()}}});
+function applyLook(){let t=S.set.theme||"midnight";if(t==="dark")t="midnight";const r=document.documentElement,eff=t==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"midnight"):t;
+ r.dataset.theme=eff;r.dataset.motion=S.set.motion===false?"off":"on";r.dataset.compact=S.set.compact?"on":"off"}
+matchMedia("(prefers-color-scheme: light)").addEventListener("change",()=>{if(S.set.theme==="system")applyLook()});
+document.addEventListener("pointerdown",e=>{const b=e.target.closest(".btn,.chip,.seg button,.sidebtn,nav button");if(!b||b.classList.contains("off"))return;
+ const r=b.getBoundingClientRect(),d=Math.max(r.width,r.height)*2,s=document.createElement("span");s.className="rip";
+ s.style.cssText=`width:${d}px;height:${d}px;left:${e.clientX-r.left-d/2}px;top:${e.clientY-r.top-d/2}px`;b.append(s);setTimeout(()=>s.remove(),650)});
+document.addEventListener("mousedown",e=>{if(!$("#drawer").classList.contains("on"))return;if(e.target.closest("#drawer,.row,.mini,.ov,#selbar,#selbar2,.toast"))return;closeDrawer()});
+
+/* ---------- boot ---------- */
+async function ping(){try{await api("/api/ping")}catch(e){if(!dead){dead=true;overlay("Purge isn't running","The app was closed or restarted. Launch Purge again to continue — you can close this tab.")}}}
+setInterval(ping,3000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)ping()});
+addEventListener("pagehide",()=>{try{navigator.sendBeacon("/api/bye?t="+TOKEN)}catch(e){}});
+$("#btnQuit").onclick=async()=>{if(!await ask("Quit Purge?","The app will close completely.","Quit"))return;dead=true;try{await api("/api/quit",{})}catch(e){}overlay("Purge has closed","You can close this tab now.")};
+$$("[data-i]").forEach(e=>e.outerHTML=ic(e.dataset.i));
+api("/api/mode").then(m=>{if(m.native)$("#btnWeb").style.display=""}).catch(()=>{});
+$("#btnWeb").onclick=async()=>{await api("/api/open_browser",{});toast("Opened the web version in your browser")};
+document.addEventListener("contextmenu",e=>e.preventDefault(),{capture:true});
+document.addEventListener("dragstart",e=>e.preventDefault());
+(async()=>{ping();const st=api("/api/settings",{}).then(v=>{S.set=v;applyLook()}).catch(()=>{});await Promise.all([st,load()])})();
+</script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Purge — Uninstall it. Leave nothing behind.</title>
+<meta name="description" content="Purge is a modern Windows uninstaller. It removes a program the normal way, then scans your whole PC for everything the program left behind.">
+<link rel="icon" href="logo.png">
+<style>
+:root{--bg:#080809;--panel:#0d0d0f;--card:#131316;--line:#23232a;--text:#f2f2f7;--mut:#9898a4;--a1:#f0385a;--a2:#f2603f;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;line-height:1.6}
+.wrap{max-width:960px;margin:0 auto;padding:0 24px}
+header{display:flex;align-items:center;gap:12px;padding:22px 0}
+header img{width:40px;height:40px;border-radius:11px}
+header b{font-size:19px;letter-spacing:.06em}
+header span{color:var(--mut);font-size:13px}
+header nav{margin-left:auto}
+header nav a{color:var(--mut);text-decoration:none;font-weight:600;font-size:14px;margin-left:22px}
+header nav a:hover{color:var(--text)}
+.hero{text-align:center;padding:64px 0 40px}
+.hero img{width:110px;height:110px;border-radius:28px;box-shadow:0 24px 70px rgba(240,56,90,.28)}
+.hero h1{font-size:52px;line-height:1.08;letter-spacing:-.03em;margin:28px 0 14px}
+.hero h1 em{font-style:normal;background:linear-gradient(135deg,var(--a1),var(--a2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{color:var(--mut);font-size:18px;max-width:620px;margin:0 auto}
+.btn{display:inline-block;margin-top:30px;padding:15px 32px;border-radius:14px;background:linear-gradient(135deg,var(--a1),var(--a2));color:#fff;text-decoration:none;font-weight:700;font-size:16px;box-shadow:0 10px 34px rgba(240,56,90,.35)}
+.btn:hover{filter:brightness(1.1)}
+.note{color:var(--mut);font-size:13px;margin-top:14px}
+section{padding:44px 0}
+h2{font-size:28px;letter-spacing:-.02em;margin-bottom:8px}
+.sub{color:var(--mut);margin-bottom:26px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+.card h3{font-size:16px;margin-bottom:6px}
+.card p{color:var(--mut);font-size:14px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+.step i{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--a1),var(--a2));font-style:normal;font-weight:800;margin-bottom:12px}
+.step h3{font-size:16px;margin-bottom:6px}
+.step p{color:var(--mut);font-size:14px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+td{padding:12px 16px;border-top:1px solid var(--line);font-size:14px}
+tr:first-child td{border-top:0}
+td:first-child{font-weight:700;white-space:nowrap}
+td:last-child{color:var(--mut)}
+.faq details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin-bottom:10px}
+.faq summary{cursor:pointer;font-weight:700}
+.faq p{color:var(--mut);font-size:14px;margin-top:8px}
+footer{border-top:1px solid var(--line);padding:28px 0;color:var(--mut);font-size:13px;text-align:center}
+footer a{color:var(--mut)}
+@media(max-width:640px){.hero h1{font-size:38px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <img src="logo.png" alt="Purge logo">
+  <div><b>PURGE</b> <span>Software Uninstaller</span></div>
+  <nav><a href="#features">Features</a><a href="#how">How it works</a><a href="#safety">Safety</a><a href="#faq">FAQ</a></nav>
+</header>
+
+<div class="hero">
+  <img src="logo.png" alt="Purge logo">
+  <h1>Remove it.<br><em>Leave nothing.</em></h1>
+  <p>Purge uninstalls programs the clean way, then sweeps away the leftover folders, shortcuts and registry keys they leave behind. Nothing is removed until you confirm.</p>
+  <a class="btn" href="https://github.com/Makerxm800/PurgeUninstaller/releases">Download for Windows</a>
+  <p class="note">Windows 10 / 11 · Free · No account, no cloud — everything runs locally on your PC.</p>
+</div>
+
+<section id="features">
+  <h2>Everything in one place</h2>
+  <p class="sub">Eight tools that cover the whole job, from uninstalling to tidying up what is left.</p>
+  <div class="grid">
+    <div class="card"><h3>Programs</h3><p>Browse everything installed — version, size, install date and source (you, all users, Microsoft Store, drivers). Search, filter, uninstall one or many, quiet uninstall, protected drivers blocked.</p></div>
+    <div class="card"><h3>Advanced scan</h3><p>After an uninstall, Purge hunts leftovers: running processes, services, drivers, scheduled tasks, startup items, shortcuts, right-click menu entries, firewall rules, files and registry keys. Review and tick exactly what goes.</p></div>
+    <div class="card"><h3>Force Uninstall</h3><p>For stubborn programs or portable apps that were never installed. Pick a file or folder and Purge scans the whole PC for everything tied to it.</p></div>
+    <div class="card"><h3>Registry Cleaner</h3><p>Finds broken and orphaned registry entries. A backup is saved before every clean, and you can restore it later.</p></div>
+    <div class="card"><h3>Startup manager</h3><p>See what launches with Windows, switch items on or off, or remove them completely.</p></div>
+    <div class="card"><h3>Windows Updates</h3><p>List installed Windows updates and uninstall the ones Windows allows you to remove.</p></div>
+    <div class="card"><h3>History</h3><p>A log of everything Purge removed, so you always know what happened.</p></div>
+    <div class="card"><h3>Themes &amp; settings</h3><p>8 themes (Midnight, Aurora, Ocean, Violet Night, Ember, Light, Paper, Match system), animations, compact list, restore points and more.</p></div>
+  </div>
+</section>
+
+<section id="how">
+  <h2>How it works</h2>
+  <p class="sub">Three steps, and you are in control the whole way.</p>
+  <div class="steps">
+    <div class="step"><i>1</i><h3>Uninstall</h3><p>Pick a program and Purge runs its own uninstaller — quiet if it supports it, with a UAC prompt when needed.</p></div>
+    <div class="step"><i>2</i><h3>Scan &amp; review</h3><p>Purge searches the whole PC for leftovers and groups them with sizes and risk warnings. Tick or untick single items, whole groups, or use Recommended / All / None.</p></div>
+    <div class="step"><i>3</i><h3>Remove</h3><p>Only what you ticked is deleted. Risky items such as driver packages start unticked and marked Review.</p></div>
+  </div>
+</section>
+
+<section id="safety">
+  <h2>Safety first</h2>
+  <p class="sub">Purge changes system settings, so it is built to be careful.</p>
+  <table>
+    <tr><td>You review everything</td><td>Nothing is removed without your confirmation.</td></tr>
+    <tr><td>Protected folders</td><td>Windows system folders, your personal folders (Desktop, Documents, Downloads…) and Purge itself are never touched.</td></tr>
+    <tr><td>Registry backups</td><td>Registry cleaning saves a backup first. Restore it any time from the app.</td></tr>
+    <tr><td>Driver caution</td><td>Driver packages are unticked by default — removing the wrong one can stop hardware from working.</td></tr>
+    <tr><td>Restore points</td><td>Turn on “Create a restore point first” in Settings for an extra safety net.</td></tr>
+  </table>
+</section>
+
+<section id="faq" class="faq">
+  <h2>FAQ</h2>
+  <p class="sub">Quick answers to the usual questions.</p>
+  <details><summary>Does Purge need internet?</summary><p>No. It scans and cleans your PC locally.</p></details>
+  <details><summary>Why does it ask for administrator rights?</summary><p>Removing services, drivers, scheduled tasks and protected registry keys needs them. Without admin, those items would be skipped.</p></details>
+  <details><summary>Does Purge work on Mac?</summary><p>No. Purge is Windows-only because it works with the Windows registry, services, drivers, Windows Updates and Microsoft Store apps. macOS has none of those, so a Mac version with the same features is not possible.</p></details>
+  <details><summary>Something is still left after cleaning.</summary><p>Items in use or protected by Windows are left alone. Close the program, restart Windows, and scan again. For stubborn leftovers, use Force Uninstall.</p></details>
+  <details><summary>I removed the wrong thing in the registry.</summary><p>Open the Registry Cleaner and use Restore to bring back a saved backup.</p></details>
+</section>
+
+<footer>
+  Made by <a href="https://github.com/Makerxm800">Makerxm800</a> · <a href="https://github.com/Makerxm800/PurgeUninstaller">Source code on GitHub</a><br>
+  Use it carefully and read each list before you click remove. At your own risk.
+</footer>
+</div>
+</body>
+</html>
