@@ -89,6 +89,18 @@ jobs:
             single-build.log
           if-no-files-found: ignore
 
+      - name: Verify the zips
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($z in @("dist\Purge-folder.zip", "dist\Purge-single.zip")) {
+            $a = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $z))
+            Write-Host "== $z : $($a.Entries.Count) entries"
+            $a.Entries | Where-Object { $_.Name -match "^(Purge\.exe|index\.html|logo\.png)$" } |
+              ForEach-Object { Write-Host ("   {0,-40} {1,10:N0} bytes" -f $_.FullName, $_.Length) }
+            $a.Dispose()
+          }
+
       - name: Keep the exes as downloadable files
         uses: actions/upload-artifact@v5
         with:
