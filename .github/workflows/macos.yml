@@ -102,6 +102,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "${{ github.ref_name }}" >/dev/null 2>&1 \
-            && gh release upload "${{ github.ref_name }}" "dist/Purge-macOS-${{ matrix.arch }}.zip" \
+            && gh release upload "${{ github.ref_name }}" "dist/Purge-macOS-${{ matrix.arch }}.zip" --clobber \
             || gh release create "${{ github.ref_name }}" "dist/Purge-macOS-${{ matrix.arch }}.zip#Purge for macOS (${{ matrix.arch }})" \
                  --title "Purge ${{ github.ref_name }}" --generate-notes
