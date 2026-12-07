@@ -1,6 +1,7 @@
 <p align="center"><img src="ui/logo.png" width="120" height="120" alt="Purge logo"></p>
 
 # Purge
+"Please dont Downlaud it steek have that virus thingy i will change it back secure no virus K im so sorry"
 
 **Uninstall it. Leave nothing behind.**
 
