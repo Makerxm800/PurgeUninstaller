@@ -17,6 +17,7 @@ on:
 permissions:
   contents: write
   checks: write
+  pull-requests: write
 
 jobs:
   build:
@@ -64,6 +65,19 @@ jobs:
           Compress-Archive -Path dist\Purge -DestinationPath dist\Purge-folder.zip -Force
           Compress-Archive -Path dist\Purge.exe -DestinationPath dist\Purge-single.zip -Force
           Get-ChildItem dist
+
+      - name: Report the error on the pull request
+        if: failure() && github.event_name == 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $log = @()
+          if (Test-Path folder-build.log) { $log += (Get-Content folder-build.log -Tail 40) }
+          if (Test-Path single-build.log) { $log += (Get-Content single-build.log -Tail 40) }
+          $body = "Build failed. Last lines:`n``````n" + ($log -join "`n") + "`n``````n"
+          $body | Out-File -FilePath err.txt -Encoding utf8
+          gh pr comment ${{ github.event.pull_request.number }} --body-file err.txt
 
       - name: Save the build logs
         if: always()
