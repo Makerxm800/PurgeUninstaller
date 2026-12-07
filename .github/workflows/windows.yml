@@ -24,10 +24,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -81,7 +81,7 @@ jobs:
 
       - name: Save the build logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Purge-build-logs
           path: |
@@ -90,7 +90,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Keep the exes as downloadable files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Purge-windows
           path: |
