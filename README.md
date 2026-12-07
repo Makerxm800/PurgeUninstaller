@@ -1,7 +1,7 @@
 <p align="center"><img src="ui/logo.png" width="120" height="120" alt="Purge logo"></p>
 
 # Purge
-"Please dont Downlaud it steek have that virus thingy i will change it back secure no virus K im so sorry"
+"Please dont Downlaud it  steel have that virus thingy i will change it back secure no virus K im so sorry, But you can steel downlaud it fine it dosen steeal your password or etc stuff its juste ahh glitch make you have that ahh virus so e"
 
 **Uninstall it. Leave nothing behind.**
 
