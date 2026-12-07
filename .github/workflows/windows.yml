@@ -1,10 +1,10 @@
 name: Build Purge for Windows
 
-# Builds a real, signed-off Windows .exe on a Windows machine, with no batch
-# files and nothing to install on your own PC.
+# Builds the Windows exes on a real Windows machine.
+# Nothing to install on your own PC and no batch files.
 #
-# - Open the Actions tab and press "Run workflow" for a build you can download.
-# - Push a tag like v1.0.0 and the two zips are attached to a GitHub Release.
+#  - Actions tab -> "Build Purge for Windows" -> "Run workflow" to get downloads
+#  - Push a tag like v1.0.0 and both zips are attached to a GitHub Release
 
 on:
   push:
@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: write
+  checks: write
 
 jobs:
   build:
@@ -32,22 +33,47 @@ jobs:
       - name: Install build tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pyinstaller pywebview
+          python -m pip install "pyinstaller>=6.6" "pywebview>=5,<6"
+          python -m pip freeze
 
       - name: Build the folder version (fast start)
-        run: python -m PyInstaller --noconfirm --clean Purge.spec
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean Purge.spec 2>&1 | Tee-Object -FilePath folder-build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $tail = (Get-Content folder-build.log -Tail 12) -join "%0A"
+            Write-Host "::error title=Folder build failed::$tail"
+            exit 1
+          }
 
       - name: Build the single-file version
-        run: python -m PyInstaller --noconfirm --clean Purge-onefile.spec
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean Purge-onefile.spec 2>&1 | Tee-Object -FilePath single-build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $tail = (Get-Content single-build.log -Tail 12) -join "%0A"
+            Write-Host "::error title=Single-file build failed::$tail"
+            exit 1
+          }
 
       - name: Package
         shell: pwsh
         run: |
-          Copy-Item dist\Purge\* -Destination dist\ -Recurse -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path dist\Purge -DestinationPath dist\Purge-folder.zip -Force
-          Copy-Item dist\Purge.exe dist\Purge.exe -Force
           Compress-Archive -Path dist\Purge.exe -DestinationPath dist\Purge-single.zip -Force
           Get-ChildItem dist
+
+      - name: Save the build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Purge-build-logs
+          path: |
+            folder-build.log
+            single-build.log
+          if-no-files-found: ignore
 
       - name: Keep the exes as downloadable files
         uses: actions/upload-artifact@v4
