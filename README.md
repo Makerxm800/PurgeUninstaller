@@ -79,9 +79,14 @@ List installed Windows updates and uninstall the ones Windows allows you to remo
 
 ## Download and run
 
-1. Go to the **Releases** page of this repository.
-2. Download `Purge.zip` and unzip it.
-3. Run `Purge.exe`.
+The exe is built by GitHub on a real Windows machine — you do not need Python.
+
+1. Go to the **Actions** tab of this repository, open **Build Purge for Windows**, then the newest green run.
+2. Download **Purge-windows** from the Artifacts section.
+3. Pick `Purge-folder.zip` (fast start) or `Purge-single.zip` (one file, slower start).
+4. Unzip and run `Purge.exe`.
+
+Release downloads also appear on the **Releases** page once a version tag (like `v1.0.0`) is pushed.
 
 Purge asks for administrator rights when it opens. This lets uninstallers, services, drivers and registry cleaning work without failing halfway.
 
