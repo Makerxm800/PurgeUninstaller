@@ -23,11 +23,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke
 *:hover::-webkit-scrollbar-thumb{background:var(--thumb)}::-webkit-scrollbar-thumb:hover{background:var(--thumb2)}::-webkit-scrollbar-track{background:transparent}
 .app{display:grid;grid-template-columns:248px 1fr;height:100%}
 aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:20px 14px;overflow-y:auto}
-.brand{display:flex;gap:12px;align-items:center;padding:4px 8px 22px}
-.brand img{width:42px;height:42px;border-radius:12px;box-shadow:0 6px 24px color-mix(in srgb,var(--a1) 33%,transparent)}
-.brand b{font-size:19px;font-weight:800;letter-spacing:.08em;display:block}
-.brand small{color:var(--mut);font-size:11px}
-nav{display:flex;flex-direction:column;gap:4px}
+nav{display:flex;flex-direction:column;gap:4px;padding-top:4px}
 nav button,.sidebtn{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;color:var(--mut);font-weight:600;text-align:left;transition:.15s}
 nav button:hover,.sidebtn:hover{background:var(--card);color:var(--text)}
 nav button.on{background:linear-gradient(90deg,color-mix(in srgb,var(--a1) 13%,transparent),color-mix(in srgb,var(--a1) 3%,transparent));color:var(--text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--a1) 20%,transparent)}
@@ -224,7 +220,7 @@ nav button::before{content:"";position:absolute;left:0;top:26%;bottom:26%;width:
 .tck{position:absolute;right:6px;top:6px;z-index:2;width:18px;height:18px;border-radius:50%;background:var(--grad);color:#fff;display:grid;place-items:center;transform:scale(0);transition:transform .25s cubic-bezier(.34,1.56,.64,1)}.th.on .tck{transform:scale(1)}.tck svg{width:11px;height:11px;stroke-width:3.6}
 #srcBtn>svg:last-child{width:15px;height:15px;transition:transform .22s}.pwrap.open #srcBtn>svg:last-child{transform:rotate(180deg)}
 .row{content-visibility:auto;contain-intrinsic-size:auto 62px}#drawer{will-change:transform}
-@media(max-width:980px){.app{grid-template-columns:70px 1fr}.brand div,nav span,nav i,.sidebtn span,.pill span,.nl{display:none}.stats{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}
+@media(max-width:980px){.app{grid-template-columns:70px 1fr}nav span,nav i,.sidebtn span,.pill span,.nl{display:none}.stats{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}
 .grid{grid-template-columns:44px minmax(0,1fr) 90px 108px}.grid .ver,.grid .dt{display:none}main{padding:24px 20px 120px}.dopen main{padding-right:20px}h1{font-size:34px}#selbar,#selbar2{left:70px}}
 
 /* ===== round 3: side tabs, toggles, settings, programs, scan review ===== */
@@ -312,7 +308,6 @@ nav button::before{display:none}
 <body>
 <div class="app">
   <aside>
-    <div class="brand"><img src="/logo.png" alt=""><div><b>PURGE</b><small>Software Uninstaller</small></div></div>
     <nav>
       <button data-page="dash" title="Alt+1" class="on"><span data-i="grid"></span><span>Dashboard</span></button>
       <button data-page="programs" title="Alt+2"><span data-i="list"></span><span>Programs</span><i id="cnt">0</i></button>
@@ -682,7 +677,7 @@ let dead=false;
 async function waitJob(id,tick){let j,n=0;do{await sleep(n++<3?150:450);j=await api("/api/job?id="+id);tick&&tick(j)}while(j.state==="running");return j}
 const fIcon=p=>`/api/fileicon?p=${encodeURIComponent(p)}&t=${TOKEN}`;
 function overlay(title,text){const o=document.createElement("div");o.className="ov";o.style.zIndex=300;
- o.innerHTML=`<div class="dlg" style="text-align:center;align-items:center"><img src="/logo.png" style="width:64px;border-radius:18px;margin-bottom:12px"><h2>${title}</h2><div class="body">${text}</div></div>`;document.body.append(o)}
+ o.innerHTML=`<div class="dlg" style="text-align:center;align-items:center"><h2>${title}</h2><div class="body">${text}</div></div>`;document.body.append(o)}
 
 /* ---------- force uninstall ---------- */
 const F={mode:"file"};

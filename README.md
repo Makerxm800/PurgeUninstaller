@@ -105,16 +105,34 @@ Purge changes system settings, so use it carefully and read each list before you
 
 ### Windows (makes `Purge.exe`)
 
-You need Windows and Python 3.10+ installed.
+You do **not** need Windows or Python to get the exe — GitHub builds it for you:
 
-1. Download or clone this repository.
-2. Delete the old `build` and `dist` folders if they exist.
-3. Double-click `build.bat` and wait for it to finish.
-4. Your app is in the new `dist` folder (`dist\Purge\Purge.exe` for the fast folder build, or `dist\Purge.exe` for the single-file build).
+1. Open the **Actions** tab of this repository.
+2. Choose **Build Purge for Windows**, then **Run workflow**.
+3. When it finishes, download the **Purge-windows** file: `Purge-folder.zip` (fast start) or `Purge-single.zip` (one exe, slower start).
+4. Unzip and run `Purge.exe`.
 
-The build script asks two questions (with 10-second defaults): folder vs single file, and whether the exe asks for administrator rights at launch. If `pywebview` cannot be installed, the build still works — Purge just opens in your browser instead of its own window.
+Pushing a tag like `v1.0.0` builds both exes and attaches them to a **Release** automatically.
+
+There are no batch files and no build prompts: the two `.spec` files (`Purge.spec`,
+`Purge-onefile.spec`) hold the whole recipe, including the icon, version info, UI folder
+and the administrator-rights flag.
+
+To build it yourself on a Windows PC: install Python 3.10+, then
+
+```
+python -m pip install pyinstaller pywebview
+python -m PyInstaller --noconfirm --clean Purge.spec
+```
+
+Your app is in `dist\Purge\Purge.exe` (keep the whole folder together). For the single
+file use `Purge-onefile.spec` instead → `dist\Purge.exe`.
 
 To test without building, run `python purge.py` directly. Add `--browser` to force the browser window, or `--no-elevate` to skip the administrator prompt.
+
+> **Why not C++?** See [CPP-NOTES.md](CPP-NOTES.md). The short answer: `Purge.exe`
+> already runs with no Python installed, and a C++ port would be a 20k–30k-line rewrite
+> with identical behaviour and much more risk for an app that deletes registry keys.
 
 ### macOS (explains Windows-only)
 
@@ -128,15 +146,17 @@ chmod +x build-mac.sh
 ### Project layout
 
 ```
-purge.py        Backend: scanning, uninstalling, registry, settings
-ui/index.html   The whole interface (HTML, CSS and JavaScript in one file)
-ui/logo.png     App logo (also used as the favicon)
-extras.py       Helper used by the build to include optional window packages
-build.bat       One-click Windows build script
-build-mac.sh    macOS build (Windows-only message app)
-version.txt     Version info for the exe
-purge.ico       App icon
-site/index.html Landing page
+purge.py            Backend: scanning, uninstalling, registry, settings
+ui/index.html       The whole interface (HTML, CSS and JavaScript in one file)
+ui/logo.png         App logo (window + favicon; not shown inside the UI)
+Purge.spec          Build recipe: folder version (fast start)
+Purge-onefile.spec  Build recipe: single file
+build-mac.sh        macOS build (Windows-only message app)
+version.txt         Version info shown in Explorer
+purge.ico           App icon
+site/index.html     Landing page
+.github/workflows/  GitHub builds the Windows exe for you
+CPP-NOTES.md        Why the exe is not written in C++
 ```
 
 ---
