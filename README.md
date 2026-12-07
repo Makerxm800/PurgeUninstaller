@@ -4,103 +4,115 @@
 
 **Uninstall it. Leave nothing behind.**
 
-Purge is a modern Windows uninstaller. It removes a program the normal way, then scans your whole PC for everything the program left behind and lets you review and delete it. Nothing is removed until you confirm.
+Purge is a modern uninstaller for **Windows and macOS**. It removes a program the normal way, then scans your whole computer for everything the program left behind and lets you review and delete it. Nothing is removed until you confirm.
 
-It runs locally on your PC in its own app window. No account, no cloud.
+It runs locally on your computer in its own app window. No account, no cloud.
 
 **Website:** open `site/index.html` in a browser (or publish the `site` folder with GitHub Pages).
 
-> **Windows only.** Purge works with the Windows registry, services, drivers, Windows Updates and Microsoft Store apps. macOS and Linux have none of those, so a Mac or Linux version with the same features is not possible. `build-mac.sh` builds a small Mac app that opens and explains this clearly instead of crashing.
+Purge has two separate backends behind the same interface: `purge.py` drives the Windows registry, services, drivers, Windows Updates and Microsoft Store; `purge_mac.py` drives `/Applications`, Homebrew, launchd and macOS's own update checker. A handful of things only exist on one platform — the tables below mark those.
 
 ---
 
 ## Features
 
 ### Uninstall programs
-- Browse everything installed, with version, size, install date and where it came from (installed by you, all users, Microsoft Store, Microsoft apps, drivers)
+- Browse everything installed, with version, size, install date and where it came from
+  - **Windows:** installed by you, all users, Microsoft Store, Microsoft apps, drivers
+  - **macOS:** `/Applications`, your own `~/Applications`, Mac App Store, Homebrew casks and formulae
 - Search by name or publisher, and filter by source
 - Uninstall one program, or select several and remove them in one go
-- Quiet uninstall for programs that support it
+- Quiet uninstall for programs that support it (Windows); on macOS the app is simply moved to the Trash, or removed with `brew uninstall --cask --zap`
 - Hover a row for a one-click Uninstall button
 - Optional compact list to fit more programs on screen
-- Protected Windows drivers are blocked so you cannot break your PC by accident
+- Protected items are blocked so you cannot break your Mac or PC by accident — Windows boot-critical drivers, or macOS kernel extensions (which Purge reports but never unloads live; removing a kext needs a reboot)
 
 ### Advanced scan (leftover cleanup)
 After an uninstall, Purge searches for what was left behind:
 
-| Category | What it finds |
-|---|---|
-| Running processes | Programs still running from the app's folder (stopped before deleting) |
-| Services | Windows services that belong to the program |
-| Drivers | Kernel driver services and third-party driver packages |
-| Scheduled tasks | Tasks that launch the program |
-| Startup items | Run keys and startup entries |
-| Shortcuts | Desktop, Start Menu and pinned shortcuts |
-| Right-click menu | Explorer context menu entries and shell extensions |
-| Firewall rules | Windows Firewall rules that point to the program |
-| Files and folders | Install folder, Program Files, Common Files, AppData (Local, Roaming, LocalLow), ProgramData, Temp, Start Menu folders |
-| Registry | Leftover keys and values |
+| Category | Windows | macOS |
+|---|---|---|
+| Running processes | Programs still running from the app's folder | Same |
+| Services / launchd jobs | Windows services that belong to the program | launchd agents/daemons for the app |
+| Drivers | Kernel driver services and third-party driver packages | Kernel extensions (report only) |
+| Scheduled tasks | Tasks that launch the program | — |
+| Startup items | Run keys and startup entries | Login Items and launch agents |
+| Shortcuts | Desktop, Start Menu and pinned shortcuts | — |
+| Right-click menu | Explorer context menu entries and shell extensions | — |
+| Firewall rules | Windows Firewall rules that point to the program | — |
+| Files and folders | Program Files, Common Files, AppData, ProgramData, Temp, Start Menu folders | Preferences, Caches, Application Support, Logs, Saved App State, Containers |
+| Registry / settings | Leftover registry keys and values | Leftover `.plist` preference files |
 
-Results are grouped, with icons, counts and sizes. You can tick or untick single items, whole groups, or use **Recommended / All / None**. Risky items (for example driver packages) are unticked by default and marked **Review**.
+Results are grouped, with icons, counts and sizes. You can tick or untick single items, whole groups, or use **Recommended / All / None**. Risky items (for example driver packages or kernel extensions) are unticked by default and marked **Review**.
 
 You can also let Purge delete the leftovers automatically, or review them first.
 
 ### Force Uninstall
-For stubborn programs, or portable apps that were never installed. Pick a **file** or a **program folder**, and Purge scans the whole PC for everything tied to it, then removes only what you tick. Windows folders, your personal folders and Purge itself are never touched.
+For stubborn programs, or portable apps that were never installed. Pick a **file** or a **program folder** (an app bundle on macOS), and Purge scans the whole computer for everything tied to it, then removes only what you tick. System folders, your personal folders and Purge itself are never touched.
 
-### Registry Cleaner
-- Scan chosen areas of the registry for broken or orphaned entries
+### Registry Cleaner / Leftover Cleaner
+- **Windows:** scan chosen areas of the registry for broken or orphaned entries
+- **macOS:** scan 10 areas (leftover app preferences, caches, Application Support, logs, launch agents, saved state, containers, WebKit storage, crash reports) for files whose app is gone
 - A backup is saved before every clean, and you can restore it later
 - Ignore list for entries you want to keep
 - Optional automatic scanning
 
 ### Startup manager
-See what launches with Windows, switch items on or off, or remove them completely.
+See what launches at login, switch items on or off, or remove them completely. Windows: Run keys and Task Scheduler. macOS: launchd agents/daemons and Login Items.
 
 ### History
 A log of everything Purge removed, so you always know what happened.
 
-### Windows Updates
-List installed Windows updates and uninstall the ones Windows allows you to remove.
+### Updates
+**Windows:** list installed updates and uninstall the ones Windows allows you to remove, via `wusa`.
+**macOS:** list what `softwareupdate` reports is available. Apple does not allow third-party tools to install or remove system updates, so this page is informational — Purge says so instead of pretending to do something it can't.
 
 ### Settings and themes
-- 8 themes: Midnight, Aurora, Ocean, Violet Night, Ember, Light, Paper, and Match system (follows Windows light/dark)
+- 8 themes: Midnight, Aurora, Ocean, Violet Night, Ember, Light, Paper, and Match system (follows light/dark mode)
 - Smooth animations on or off
 - Compact program list
 - Show the uninstall window first, or start straight away
 - Advanced scan after uninstalling, and automatic cleanup
-- Create a restore point before uninstalling
+- Create a restore point before uninstalling (Windows only — System Restore has no macOS equivalent, so this switch is hidden there)
 - Save settings, discard changes, and a warning before closing with unsaved changes
 
 ### Shortcuts
-`Alt+1` to `Alt+7` switch between pages, and `Ctrl+F` jumps to search.
+`Alt+1` to `Alt+7` switch between pages (`Cmd+1`–`Cmd+7` on macOS), and `Ctrl+F` / `Cmd+F` jumps to search.
 
 ---
 
 ## Download and run
 
-The exe is built by GitHub on a real Windows machine — you do not need Python.
+Both apps are built by GitHub on a real machine of that OS — you do not need Python installed.
 
+**Windows:**
 1. Go to the **Actions** tab of this repository, open **Build Purge for Windows**, then the newest green run.
 2. Download **Purge-windows** from the Artifacts section.
 3. Pick `Purge-folder.zip` (fast start) or `Purge-single.zip` (one file, slower start).
 4. Unzip and run `Purge.exe`.
 
-Release downloads also appear on the **Releases** page once a version tag (like `v1.0.0`) is pushed.
+**macOS:**
+1. Go to the **Actions** tab, open **Build Purge for macOS**, then the newest green run.
+2. Download **Purge-macOS-arm64** (Apple Silicon: M1/M2/M3/M4) or **Purge-macOS-x86_64** (Intel Mac) from the Artifacts section.
+3. Unzip it and drag `Purge.app` to **Applications**.
+4. It's unsigned, so the first launch needs one extra step: right-click `Purge.app` → **Open** → **Open** again. After that, a normal double-click works.
 
-Purge asks for administrator rights when it opens. This lets uninstallers, services, drivers and registry cleaning work without failing halfway.
+Release downloads also appear on the **Releases** page once a version tag (like `v1.0.0`) is pushed — both platforms are attached to the same release.
 
-> **Windows SmartScreen warning:** new, unsigned apps are often flagged. Click **More info**, then **Run anyway**. You can read all of the source code in this repository.
+Purge asks for administrator/admin rights when it opens (on macOS only when you first need them, e.g. removing another user's leftovers). This lets uninstallers, services, drivers and registry/preference cleaning work without failing halfway.
+
+> **Windows SmartScreen** and **macOS Gatekeeper** both warn about new, unsigned apps. On Windows click **More info** → **Run anyway**; on macOS right-click → **Open**. You can read all of the source code in this repository.
 
 ---
 
 ## Safety
 
 - You review everything before it is deleted. Nothing is removed without your confirmation.
-- Windows system folders, your personal folders (Desktop, Documents, Downloads and similar) and Purge's own files are protected from deletion.
-- Registry cleaning saves a backup first, and you can restore it from the app.
-- Driver packages are unticked by default because removing the wrong one can stop hardware from working.
-- Turn on **Create a restore point first** in Settings for an extra safety net.
+- System folders, your personal folders (Desktop, Documents, Downloads and similar) and Purge's own files are protected from deletion on both platforms.
+- Registry/preference cleaning saves a backup first, and you can restore it from the app.
+- Driver packages and macOS kernel extensions are unticked by default because removing the wrong one can stop hardware from working.
+- On macOS, uninstalling an app moves it to the Trash rather than deleting it outright, so you can always get it back until you empty the Trash.
+- Turn on **Create a restore point first** in Settings for an extra safety net (Windows).
 
 Purge changes system settings, so use it carefully and read each list before you click remove. Use it at your own risk.
 
@@ -139,29 +151,42 @@ To test without building, run `python purge.py` directly. Add `--browser` to for
 > already runs with no Python installed, and a C++ port would be a 20k–30k-line rewrite
 > with identical behaviour and much more risk for an app that deletes registry keys.
 
-### macOS (explains Windows-only)
+### macOS (makes `Purge.app`)
 
-Purge cannot run on macOS (see above). `build-mac.sh` builds a small Mac app (`dist/Purge.app`) that opens and explains that clearly:
+You do **not** need a Mac to get the download — GitHub builds it for both Apple Silicon and Intel. To build it yourself on a Mac:
 
 ```sh
 chmod +x build-mac.sh
 ./build-mac.sh
 ```
 
+This installs PyInstaller and pywebview if needed, then builds `dist/Purge.app`. Drag it to **Applications**. For the Gatekeeper warning on first launch, see **Download and run** above.
+
+To build by hand instead of using the script:
+
+```sh
+python3 -m pip install pyinstaller pywebview
+python3 -m PyInstaller --noconfirm --clean Purge-mac.spec
+```
+
+To test without building, run `python3 purge_mac.py` directly. Add `--browser` to force the default-browser window instead of the native one.
+
 ### Project layout
 
 ```
-purge.py            Backend: scanning, uninstalling, registry, settings
-ui/index.html       The whole interface (HTML, CSS and JavaScript in one file)
-ui/logo.png         App logo (window + favicon; not shown inside the UI)
-Purge.spec          Build recipe: folder version (fast start)
-Purge-onefile.spec  Build recipe: single file
-build-mac.sh        macOS build (Windows-only message app)
-version.txt         Version info shown in Explorer
-purge.ico           App icon
-site/index.html     Landing page
-.github/workflows/  GitHub builds the Windows exe for you
-CPP-NOTES.md        Why the exe is not written in C++
+purge.py             Windows backend: scanning, uninstalling, registry, settings
+purge_mac.py         macOS backend: the same contract, using Applications/Homebrew/launchd
+ui/index.html        The whole interface, shared by both platforms (HTML, CSS, JS in one file)
+ui/logo.png          App logo (window + favicon; not shown inside the UI)
+Purge.spec           Windows build recipe: folder version (fast start)
+Purge-onefile.spec   Windows build recipe: single file
+Purge-mac.spec       macOS build recipe: Purge.app
+build-mac.sh         macOS build script (runs Purge-mac.spec for you)
+version.txt          Version info shown in Explorer (Windows)
+purge.ico            Windows app icon
+site/index.html      Landing page
+.github/workflows/   GitHub builds the Windows exe and the macOS app for you
+CPP-NOTES.md         Why the exe is not written in C++
 ```
 
 ---
@@ -172,16 +197,19 @@ CPP-NOTES.md        Why the exe is not written in C++
 No. It scans and cleans your PC locally.
 
 **Why does it ask for administrator rights?**
-Removing services, drivers, scheduled tasks and protected registry keys needs them. Without admin, those items would be skipped.
+Removing services, drivers, scheduled tasks and protected registry keys (Windows), or another user's leftovers (macOS), needs them. Without admin, those items are skipped instead of failing.
 
-**Does Purge work on Mac or Linux?**
-No. Purge is Windows-only because it works with the Windows registry, services, drivers, Windows Updates and Microsoft Store apps. macOS and Linux have none of those, so a version with the same features is not possible there. On Mac, `build-mac.sh` makes an app that explains this.
+**Does Purge work on Linux?**
+No, only Windows and macOS. Linux has no single registry/Applications-folder convention or package manager that every distro shares, so the same feature set isn't possible there.
+
+**Why can't macOS Purge remove software updates?**
+Apple doesn't allow third-party apps to manage system updates — only `softwareupdate`/System Settings can. The Updates page lists what's available so you know, and tells you to use System Settings to install or remove it.
 
 **Something is still left after cleaning.**
-Items in use or protected by Windows are left alone. Close the program, restart Windows, and scan again. For stubborn leftovers, use **Force Uninstall**.
+Items in use or protected by the OS are left alone. Close the program, restart, and scan again. For stubborn leftovers, use **Force Uninstall**.
 
-**I removed the wrong thing in the registry.**
-Open the Registry Cleaner and use **Restore** to bring back a saved backup.
+**I removed the wrong thing in the registry / preferences.**
+Open the Registry Cleaner (Windows) or Leftover Cleaner (macOS) and use **Restore** to bring back a saved backup.
 
 **Where do my settings go?**
 Purge keeps them locally on your PC. Use **Save settings** in Settings to keep your changes.
