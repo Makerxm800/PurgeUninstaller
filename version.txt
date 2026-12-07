@@ -9,24 +9,23 @@ VSVersionInfo(
     fileType=0x1,
     subtype=0x0,
     date=(0, 0)
-    ),
+  ),
   kids=[
-    StringFileInfo(
-      {
-      '040904b0': [
-        'CompanyName', 'Makerxm800',
-        'FileDescription', 'Purge - Software Uninstaller',
-        'FileVersion', '1.0.0.0',
-        'InternalName', 'Purge',
-        'LegalCopyright', 'Copyright (c) Makerxm800',
-        'OriginalFilename', 'Purge.exe',
-        'ProductName', 'Purge',
-        'ProductVersion', '1.0.0.0'
+    StringFileInfo([
+      StringTable(
+        '040904b0',
+        [
+          StringStruct('CompanyName', 'Makerxm800'),
+          StringStruct('FileDescription', 'Purge - Software Uninstaller'),
+          StringStruct('FileVersion', '1.0.0.0'),
+          StringStruct('InternalName', 'Purge'),
+          StringStruct('LegalCopyright', 'Copyright (c) Makerxm800'),
+          StringStruct('OriginalFilename', 'Purge.exe'),
+          StringStruct('ProductName', 'Purge'),
+          StringStruct('ProductVersion', '1.0.0.0')
         ]
-      }),
-    VarFileInfo(
-      {
-      'Translation': [0x0409, 1200]
-      })
+      )
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )
