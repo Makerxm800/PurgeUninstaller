@@ -1,0 +1,133 @@
+name: Build Purge for Windows
+
+# Builds the Windows exes on a real Windows machine.
+# Nothing to install on your own PC and no batch files.
+#
+#  - Actions tab -> "Build Purge for Windows" -> "Run workflow" to get downloads
+#  - Push a tag like v1.0.0 and both zips are attached to a GitHub Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  checks: write
+  pull-requests: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pyinstaller>=6.6" "pywebview>=5,<6"
+          python -m pip freeze
+
+      - name: Build the folder version (fast start)
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean Purge.spec 2>&1 | Tee-Object -FilePath folder-build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $tail = (Get-Content folder-build.log -Tail 12) -join "%0A"
+            Write-Host "::error title=Folder build failed::$tail"
+            exit 1
+          }
+
+      - name: Build the single-file version
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean Purge-onefile.spec 2>&1 | Tee-Object -FilePath single-build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $tail = (Get-Content single-build.log -Tail 12) -join "%0A"
+            Write-Host "::error title=Single-file build failed::$tail"
+            exit 1
+          }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\Purge -DestinationPath dist\Purge-folder.zip -Force
+          Compress-Archive -Path dist\Purge.exe -DestinationPath dist\Purge-single.zip -Force
+          Get-ChildItem dist
+
+      - name: Report the error on the pull request
+        if: failure() && github.event_name == 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $log = @()
+          if (Test-Path folder-build.log) { $log += (Get-Content folder-build.log -Tail 40) }
+          if (Test-Path single-build.log) { $log += (Get-Content single-build.log -Tail 40) }
+          $body = "Build failed. Last lines:`n``````n" + ($log -join "`n") + "`n``````n"
+          $body | Out-File -FilePath err.txt -Encoding utf8
+          gh pr comment ${{ github.event.pull_request.number }} --body-file err.txt
+
+      - name: Save the build logs
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: Purge-build-logs
+          path: |
+            folder-build.log
+            single-build.log
+          if-no-files-found: ignore
+
+      - name: Verify the zips
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($z in @("dist\Purge-folder.zip", "dist\Purge-single.zip")) {
+            $a = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $z))
+            Write-Host "== $z : $($a.Entries.Count) entries"
+            $a.Entries | Where-Object { $_.Name -match "^(Purge\.exe|index\.html|logo\.png)$" } |
+              ForEach-Object { Write-Host ("   {0,-40} {1,10:N0} bytes" -f $_.FullName, $_.Length) }
+            $a.Dispose()
+          }
+
+      - name: Keep the exes as downloadable files
+        uses: actions/upload-artifact@v5
+        with:
+          name: Purge-windows
+          path: |
+            dist/Purge-folder.zip
+            dist/Purge-single.zip
+          if-no-files-found: error
+
+      - name: Publish a release when a version tag is pushed
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The macOS workflow publishes to the same tag, so the release may
+          # already exist by the time this job finishes - upload to it instead
+          # of failing on "release already exists".
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" \
+              "dist/Purge-folder.zip#Purge (folder, fast start)" \
+              "dist/Purge-single.zip#Purge (single file)" \
+              --clobber
+          else
+            gh release create "${{ github.ref_name }}" \
+              "dist/Purge-folder.zip#Purge (folder, fast start)" \
+              "dist/Purge-single.zip#Purge (single file)" \
+              --title "Purge ${{ github.ref_name }}" \
+              --generate-notes
+          fi

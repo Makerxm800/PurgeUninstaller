@@ -1,0 +1,107 @@
+name: Build Purge for macOS
+
+# Builds Purge.app on a real macOS machine (PyInstaller cannot cross-compile).
+# Download it from the run's Artifacts, or push a v* tag to attach it to a Release.
+#
+# Unsigned apps need one extra step on first launch: right-click -> Open.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  checks: write
+  pull-requests: write
+
+jobs:
+  build:
+    # GitHub's current macOS runners. macos-latest is Apple Silicon (arm64);
+    # macos-13 was retired, so Intel builds use the intel-labelled image.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest      # Apple Silicon (arm64)
+            arch: arm64
+          - runner: macos-15-intel    # Intel (x86_64)
+            arch: x86_64
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pyinstaller>=6.6" "pywebview>=5,<6"
+
+      - name: Build Purge.app
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m PyInstaller --noconfirm --clean Purge-mac.spec 2>&1 | tee mac-build.log
+
+      - name: Report the error on the pull request
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo 'Build failed. Last lines:'
+            echo '```'
+            tail -40 mac-build.log || true
+            echo '```'
+          } > err.md
+          gh pr comment ${{ github.event.pull_request.number }} --body-file err.md
+
+      - name: Check the app bundle
+        shell: bash
+        run: |
+          test -d "dist/Purge.app" || { echo "::error title=No bundle::dist/Purge.app was not created"; exit 1; }
+          test -f "dist/Purge.app/Contents/MacOS/Purge" || { echo "::error title=No binary::MacOS/Purge missing"; exit 1; }
+          test -f "dist/Purge.app/Contents/Resources/ui/index.html" || { echo "::error title=No UI::ui/index.html missing from Resources"; exit 1; }
+          echo "bundle OK: $(du -sh dist/Purge.app | cut -f1)"
+          find dist/Purge.app -name "*.plist" -maxdepth 3 | head -3
+
+      - name: Zip the app
+        shell: bash
+        run: |
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent Purge.app "Purge-macOS-${{ matrix.arch }}.zip"
+          ls -lh *.zip
+
+      - name: Save the build log
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: Purge-macos-build-log-${{ matrix.arch }}
+          path: mac-build.log
+          if-no-files-found: ignore
+
+      - name: Keep the app as a downloadable file
+        uses: actions/upload-artifact@v5
+        with:
+          name: Purge-macOS-${{ matrix.arch }}
+          path: dist/Purge-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+      - name: Publish a release when a version tag is pushed
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${{ github.ref_name }}" >/dev/null 2>&1 \
+            && gh release upload "${{ github.ref_name }}" "dist/Purge-macOS-${{ matrix.arch }}.zip" --clobber \
+            || gh release create "${{ github.ref_name }}" "dist/Purge-macOS-${{ matrix.arch }}.zip#Purge for macOS (${{ matrix.arch }})" \
+                 --title "Purge ${{ github.ref_name }}" --generate-notes

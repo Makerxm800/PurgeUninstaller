@@ -1,0 +1,2834 @@
+"""
+PURGE - Software Uninstaller for Windows
+Backend + window launcher. Zero third-party dependencies (stdlib only).
+The UI lives in ui/index.html and opens in its own app window (Microsoft Edge app mode).
+"""
+import os, sys, re, json, time, uuid, ctypes, secrets, shutil, subprocess, threading, webbrowser
+import datetime as dt
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+
+try:
+    import winreg as wr
+except ImportError:
+    # Purge cleans the Windows registry, services, drivers, Windows Updates and
+    # Store apps - none of those exist on macOS/Linux, so there is no version
+    # with the same features there. Say so clearly (a dialog on Mac, where a
+    # windowed app has no console to print to) instead of failing silently.
+    _MSG = ("Purge is a Windows app.\n\nIt removes programs by reading the Windows "
+            "registry, services, drivers, Windows Updates and Microsoft Store "
+            "apps - macOS and Linux have none of those, so Purge cannot run "
+            "here.\n\nPlease run Purge on Windows 10 or 11.")
+    print(_MSG)
+    try:
+        if sys.platform == "darwin":
+            subprocess.run(["osascript", "-e",
+                            'display dialog "Purge is a Windows app.\\n\\nIt cleans the Windows registry, '
+                            'services, drivers, Windows Updates and Store apps - macOS has none of those, '
+                            'so Purge cannot run here.\\n\\nPlease run Purge on Windows 10 or 11." '
+                            'with title "Purge" buttons {"OK"} default button "OK"'],
+                           capture_output=True, timeout=120)
+    except Exception:
+        pass
+    sys.exit(1)
+
+APP = "Purge"
+BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+UI_DIR = os.path.join(BASE_DIR, "ui")
+DATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP)
+os.makedirs(DATA, exist_ok=True)
+TOKEN = secrets.token_urlsafe(24)
+CNW = 0x08000000  # CREATE_NO_WINDOW
+LOCK = threading.Lock()
+THEMES = ("system", "midnight", "aurora", "ocean", "violet", "ember", "light", "paper")
+APPS, JOBS = {}, {}
+LAST_PING = 0.0
+BYE_AT = 0.0
+SEEN = False
+START = time.time()
+MUTEX = None
+
+UNINSTALL = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+SOURCES = [
+    (wr.HKEY_LOCAL_MACHINE, "64-bit", wr.KEY_WOW64_64KEY, "HKEY_LOCAL_MACHINE", UNINSTALL),
+    (wr.HKEY_LOCAL_MACHINE, "32-bit", wr.KEY_WOW64_32KEY, "HKEY_LOCAL_MACHINE",
+     UNINSTALL.replace("SOFTWARE", r"SOFTWARE\WOW6432Node", 1)),
+    (wr.HKEY_CURRENT_USER, "User", wr.KEY_WOW64_64KEY, "HKEY_CURRENT_USER", UNINSTALL),
+]
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_KEYS = [("HKCU", wr.HKEY_CURRENT_USER, wr.KEY_WOW64_64KEY, "Current user"),
+            ("HKLM", wr.HKEY_LOCAL_MACHINE, wr.KEY_WOW64_64KEY, "All users"),
+            ("HKLM", wr.HKEY_LOCAL_MACHINE, wr.KEY_WOW64_32KEY, "All users (32-bit)")]
+HIVES = {"HKCU": wr.HKEY_CURRENT_USER, "HKLM": wr.HKEY_LOCAL_MACHINE}
+VIEWS = {64: wr.KEY_WOW64_64KEY, 32: wr.KEY_WOW64_32KEY}
+GENERIC = {"windows", "microsoft", "common", "commonfiles", "programs", "packages", "temp", "cache",
+           "data", "app", "apps", "setup", "update", "updates", "launcher", "installer", "tools",
+           "system", "service", "services", "drivers", "driver", "runtime", "microsoftedge", "edge",
+           "google", "intel", "amd", "nvidia", "asus"}
+BLOCK_REG = {"microsoft", "classes", "policies", "wow6432node", "windows", "clients"}
+
+
+# ---------------- helpers ----------------
+def is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def env(v):
+    return os.environ.get(v, "")
+
+
+def norm(s):
+    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+
+def clean_name(n):
+    n = re.sub(r"\(.*?\)", "", n)
+    n = re.sub(r"\b(x64|x86|64-?bit|32-?bit)\b", "", n, flags=re.I)
+    n = re.sub(r"\s+v?\d+(\.\d+)+\S*", "", n)
+    return n.strip()
+
+
+def parse_date(s):
+    try:
+        return dt.datetime.strptime(str(s)[:8], "%Y%m%d")
+    except Exception:
+        return None
+
+
+def dir_size(path, limit=15):
+    """Folder size via scandir: on Windows DirEntry.stat() reuses the data the directory listing already returned,
+    so this needs no extra disk call per file (several times faster than os.walk + getsize)."""
+    try:
+        if os.path.isfile(path):
+            return os.path.getsize(path)
+    except OSError:
+        return 0
+    total, end, stack = 0, time.time() + limit, [path]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        else:
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        if time.time() > end:
+            break
+    return total
+
+
+def load_json(name, default):
+    try:
+        with open(os.path.join(DATA, name), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save_json(name, data):
+    with LOCK:
+        with open(os.path.join(DATA, name), "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+
+
+def settings():
+    s = {"restore": False, "autoscan": True, "confirm": True, "autoclean": False, "rc_auto": False, "always_admin": True,
+         "theme": "midnight", "accent": "crimson", "motion": True}
+    s.update(load_json("settings.json", {}))
+    if s.get("theme") == "dark":  # older versions
+        s["theme"] = "midnight"
+    return s
+
+
+def add_history(entry):
+    h = load_json("history.json", [])
+    entry["t"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    h.insert(0, entry)
+    save_json("history.json", h[:300])
+
+
+# ---------------- registry apps ----------------
+def read_apps():
+    apps, seen = [], set()
+    for root, kind, flag, hive, path in SOURCES:
+        try:
+            h = wr.OpenKey(root, UNINSTALL if "WOW6432Node" not in path else path, 0, wr.KEY_READ | flag)
+        except OSError:
+            continue
+        with h:
+            i = 0
+            while True:
+                try:
+                    sub = wr.EnumKey(h, i)
+                except OSError:
+                    break
+                i += 1
+                try:
+                    k = wr.OpenKey(h, sub, 0, wr.KEY_READ | flag)
+                except OSError:
+                    continue
+                with k:
+                    def g(n, d=""):
+                        try:
+                            return wr.QueryValueEx(k, n)[0]
+                        except OSError:
+                            return d
+                    name = str(g("DisplayName")).strip()
+                    if not name or g("SystemComponent", 0) == 1 or g("ParentKeyName"):
+                        continue
+                    if not (g("UninstallString") or g("QuietUninstallString")):
+                        continue
+                    loc = str(g("InstallLocation")).strip().strip('"')
+                    ver = str(g("DisplayVersion"))
+                    sig = (name.lower(), ver, loc.lower())
+                    if sig in seen:
+                        continue
+                    seen.add(sig)
+                    try:
+                        size = int(g("EstimatedSize", 0)) * 1024
+                    except (ValueError, TypeError):
+                        size = 0
+                    aid = uuid.uuid5(uuid.NAMESPACE_URL, f"{hive}|{kind}|{sub}").hex[:12]
+                    a = dict(id=aid, name=name, publisher=str(g("Publisher")), version=ver, size=size,
+                             date=parse_date(g("InstallDate")), loc=loc, kind=kind,
+                             uninstall=str(g("UninstallString")), quiet=str(g("QuietUninstallString")),
+                             url=str(g("URLInfoAbout") or g("HelpLink")), icon=str(g("DisplayIcon")).strip().strip('"'),
+                             comments=str(g("Comments")), contact=str(g("Contact")),
+                             root=root, flag=flag, sub=sub, hive=hive, path=path)
+                    old = APPS.get(aid)
+                    if old and not a["size"]:
+                        a["size"], a["sizedone"] = old.get("size", 0), old.get("sizedone", False)
+                    APPS[aid] = a
+                    apps.append(a)
+    return apps
+
+
+def key_exists(a):
+    if a.get("store") or a.get("driver"):
+        return True
+    try:
+        wr.CloseKey(wr.OpenKey(a["root"], f'{a["path"]}\\{a["sub"]}', 0, wr.KEY_READ | a["flag"]))
+        return True
+    except OSError:
+        return False
+
+
+def reg_path(a):
+    if a.get("store") or a.get("driver"):
+        return a["reg"]
+    return f'{a["hive"]}\\{a["path"]}\\{a["sub"]}'
+
+
+def build_cmd(a, quiet):
+    if a.get("store") or a.get("driver"):
+        return None
+    u = a["uninstall"]
+    msi = bool(re.search(r"msiexec", u, re.I))
+    if quiet:
+        if a["quiet"]:
+            return a["quiet"]
+        if msi:
+            m = re.search(r"\{[0-9A-Fa-f\-]{36}\}", u)
+            if m:
+                return f"msiexec /x {m.group(0)} /qn /norestart"
+        ex = exe_from_cmd(u)  # Inno Setup uninstallers understand these switches
+        if ex and re.search(r"unins\d{3}\.exe$", ex, re.I) and not re.search(r"/(very)?silent", u, re.I):
+            return u + " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+        return None
+    if not u:
+        return a["quiet"]
+    return re.sub(r"/I(?=\s*\{)", "/X", u, flags=re.I) if msi else u
+
+
+def public(a):
+    return dict(id=a["id"], name=a["name"], publisher=a["publisher"], version=a["version"], size=a["size"],
+                date=a["date"].strftime("%Y-%m-%d") if a["date"] else None, loc=a["loc"], kind=a["kind"],
+                url=a["url"] if a["url"].startswith("http") else "", quiet=bool(build_cmd(a, True)) or bool(a.get("store")),
+                reg=reg_path(a), comments=a.get("comments", ""), src=source_of(a),
+                ms=bool(re.match(r"^\s*microsoft", a.get("publisher", ""), re.I)) and not a.get("driver"),
+                blocked=bool(a.get("blocked")), warn=a.get("warn", ""))
+
+
+# ---------------- icons (extracted straight from Windows, no third-party libs) ----------------
+import ctypes.wintypes as wt
+
+ICON_VER = "v3"  # bump to invalidate cached icons
+ICON_DIR = os.path.join(DATA, "icons")
+os.makedirs(ICON_DIR, exist_ok=True)
+for _f in os.listdir(ICON_DIR):  # drop low-res icons cached by older versions
+    if not _f.endswith(f".{ICON_VER}.png"):
+        try:
+            os.remove(os.path.join(ICON_DIR, _f))
+        except OSError:
+            pass
+
+_VP = ctypes.c_void_p
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+_shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+_user32.GetDC.restype, _user32.GetDC.argtypes = _VP, [_VP]
+_user32.ReleaseDC.argtypes = [_VP, _VP]
+_user32.DestroyIcon.argtypes = [_VP]
+_user32.FindWindowW.restype, _user32.FindWindowW.argtypes = _VP, [wt.LPCWSTR, wt.LPCWSTR]
+_user32.ShowWindow.argtypes = [_VP, ctypes.c_int]
+_user32.SetForegroundWindow.argtypes = [_VP]
+_user32.PrivateExtractIconsW.restype = ctypes.c_uint
+_user32.PrivateExtractIconsW.argtypes = [wt.LPCWSTR, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                         ctypes.POINTER(_VP), ctypes.POINTER(ctypes.c_uint), ctypes.c_uint, ctypes.c_uint]
+_shell32.ExtractIconExW.restype = ctypes.c_uint
+_shell32.ExtractIconExW.argtypes = [wt.LPCWSTR, ctypes.c_int, ctypes.POINTER(_VP), ctypes.POINTER(_VP), ctypes.c_uint]
+_gdi32.GetObjectW.argtypes = [_VP, ctypes.c_int, _VP]
+_gdi32.GetDIBits.argtypes = [_VP, _VP, ctypes.c_uint, ctypes.c_uint, _VP, _VP, ctypes.c_uint]
+_gdi32.DeleteObject.argtypes = [_VP]
+
+
+class _ICONINFO(ctypes.Structure):
+    _fields_ = [("fIcon", wt.BOOL), ("xHotspot", wt.DWORD), ("yHotspot", wt.DWORD),
+                ("hbmMask", _VP), ("hbmColor", _VP)]
+
+
+_user32.GetIconInfo.argtypes = [_VP, ctypes.POINTER(_ICONINFO)]
+
+
+class _BITMAP(ctypes.Structure):
+    _fields_ = [("bmType", wt.LONG), ("bmWidth", wt.LONG), ("bmHeight", wt.LONG), ("bmWidthBytes", wt.LONG),
+                ("bmPlanes", wt.WORD), ("bmBitsPixel", wt.WORD), ("bmBits", _VP)]
+
+
+class _BMIH(ctypes.Structure):
+    _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                ("biClrImportant", wt.DWORD)]
+
+
+def _png_bytes(w, h, rgba):
+    import zlib, struct
+
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xffffffff)
+    stride = w * 4
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        raw += rgba[y * stride:(y + 1) * stride]
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+
+
+def _hicon_big(path, index=0, size=128):
+    """Ask Windows for the sharpest icon image it has (up to 256px) instead of the tiny 32px default."""
+    try:
+        h, iid = _VP(), ctypes.c_uint()
+        n = _user32.PrivateExtractIconsW(str(path), index, size, size, ctypes.byref(h), ctypes.byref(iid), 1, 0)
+        if n and n != 0xFFFFFFFF and h.value:
+            return h.value
+    except Exception:
+        pass
+    try:
+        big = _VP()
+        n = _shell32.ExtractIconExW(str(path), index, ctypes.byref(big), None, 1)
+        if n and n != 0xFFFFFFFF and big.value:
+            return big.value
+    except Exception:
+        pass
+    return None
+
+
+def _find_exe_in(folder, appname=""):
+    best, an = [], norm(appname)
+    base = folder.rstrip("\\").count("\\")
+    try:
+        for r, dirs, files in os.walk(folder):
+            if r.count("\\") - base >= 2:
+                dirs[:] = []
+            for f in files:
+                if f.lower().endswith(".exe") and not re.search(r"unins|uninst|setup|update|crash|helper|redist|install", f, re.I):
+                    p = os.path.join(r, f)
+                    n = norm(os.path.splitext(f)[0])
+                    try:
+                        sz = os.path.getsize(p)
+                    except OSError:
+                        sz = 0
+                    best.append(((2 if n and an and (n in an or an in n) else 0, sz), p))
+    except OSError:
+        return None
+    return max(best)[1] if best else None
+
+
+def _parse_icon_ref(ref):
+    ref = os.path.expandvars(str(ref).strip().strip('"'))
+    idx = 0
+    m = re.match(r"^(.*?),\s*(-?\d+)$", ref)
+    if m:
+        ref, idx = m.group(1).strip().strip('"'), int(m.group(2))
+    return ref, idx
+
+
+def _sys32(name):
+    return os.path.join(env("WINDIR"), "System32", name)
+
+
+def _icon_hicon_for_app(a):
+    if a.get("driver"):
+        return _hicon_big(_sys32("devmgr.dll"), 0) or _hicon_big(_sys32("shell32.dll"), 2)
+    if a.get("icon"):
+        p, idx = _parse_icon_ref(a["icon"])
+        if os.path.isfile(p):
+            h = _hicon_big(p, idx)
+            if h:
+                return h
+    ue = exe_from_cmd(a.get("uninstall", "")) or ""
+    if ue and not os.path.isabs(ue):
+        ue = _sys32(ue) if os.path.isfile(_sys32(ue)) else ""
+    if ue and os.path.isfile(ue) and not re.search(r"unins|uninst|msiexec", ue, re.I):
+        h = _hicon_big(ue)
+        if h:
+            return h
+    if a.get("loc") and os.path.isdir(a["loc"]):
+        exe = _find_exe_in(a["loc"], a.get("name", ""))
+        if exe:
+            h = _hicon_big(exe)
+            if h:
+                return h
+    if ue and os.path.isfile(ue):  # the installer's own icon, like Explorer shows for MSI-based programs
+        h = _hicon_big(ue)
+        if h:
+            return h
+    return _hicon_big(_sys32("shell32.dll"), 2)  # Windows' generic application icon
+
+
+def _dib(hbm, w, h):
+    bmi = _BMIH()
+    bmi.biSize, bmi.biWidth, bmi.biHeight = ctypes.sizeof(_BMIH), w, -h
+    bmi.biPlanes, bmi.biBitCount, bmi.biCompression = 1, 32, 0
+    buf = ctypes.create_string_buffer(w * h * 4)
+    hdc = _user32.GetDC(None)
+    try:
+        # header is followed by no colour table for 32bpp BI_RGB, so the struct pointer is enough
+        got = _gdi32.GetDIBits(hdc, hbm, 0, h, buf, ctypes.byref(bmi), 0)
+    finally:
+        _user32.ReleaseDC(None, hdc)
+    return bytearray(buf.raw) if got else None
+
+
+def _render_icon_png(hicon):
+    ii = _ICONINFO()
+    if not _user32.GetIconInfo(hicon, ctypes.byref(ii)):
+        return None
+    try:
+        if not ii.hbmColor:
+            return None
+        bm = _BITMAP()
+        _gdi32.GetObjectW(ii.hbmColor, ctypes.sizeof(bm), ctypes.byref(bm))
+        w, h = bm.bmWidth, bm.bmHeight
+        if w <= 0 or h <= 0 or w > 512:
+            return None
+        px = _dib(ii.hbmColor, w, h)
+        if px is None:
+            return None
+        if not any(px[3::4]):  # old-style icon without alpha: build alpha from the AND mask
+            mask = _dib(ii.hbmMask, w, h) if ii.hbmMask else None
+            for i in range(w * h):
+                px[i * 4 + 3] = 0 if (mask and mask[i * 4] > 127) else 255
+        px[0::4], px[2::4] = px[2::4], px[0::4]  # BGRA -> RGBA
+        return _png_bytes(w, h, bytes(px))
+    finally:
+        for hb in (ii.hbmColor, ii.hbmMask):
+            if hb:
+                _gdi32.DeleteObject(hb)
+
+
+def _icon_png_from(hicon):
+    try:
+        return _render_icon_png(hicon)
+    except Exception:
+        return None
+    finally:
+        try:
+            _user32.DestroyIcon(hicon)
+        except Exception:
+            pass
+
+
+def _atomic_write(path, data):
+    tmp = f"{path}.{uuid.uuid4().hex[:6]}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def _store_logo(loc):
+    """Logo of a Microsoft Store app. Windows 11 apps name their files freely, so follow AppxManifest.xml to the
+    declared logo and pick the biggest full-colour PNG variant sitting next to it."""
+    if not loc or not os.path.isdir(loc):
+        return None
+    import xml.etree.ElementTree as ET
+    wanted = ("square44x44logo", "square150x150logo", "square71x71logo", "square310x310logo", "logo")
+    refs = []
+    try:
+        found = {}
+        for el in ET.parse(os.path.join(loc, "AppxManifest.xml")).getroot().iter():
+            for k, v in el.attrib.items():
+                if k.lower() in wanted and v:
+                    found.setdefault(k.lower(), v)
+            if el.tag.lower().endswith("logo") and (el.text or "").strip():
+                found.setdefault("logo", el.text.strip())
+        refs = [found[k] for k in wanted if k in found]
+    except Exception:
+        pass
+
+    def best(folder, stem):
+        cands = []
+        try:
+            for f in os.listdir(folder):
+                fl = f.lower()
+                if fl.endswith(".png") and (not stem or fl.startswith(stem)):
+                    p = os.path.join(folder, f)
+                    plated = not ("altform" in fl or "contrast" in fl)
+                    cands.append((plated, os.path.getsize(p), p))
+        except OSError:
+            return None
+        return max(cands)[2] if cands else None
+    for ref in refs:
+        full = os.path.normpath(os.path.join(loc, ref))
+        p = best(os.path.dirname(full), os.path.splitext(os.path.basename(full))[0].lower())
+        if p:
+            try:
+                with open(p, "rb") as fh:
+                    data = fh.read()
+                if 0 < len(data) < 1500000:
+                    return data
+            except OSError:
+                pass
+    assets = os.path.join(loc, "Assets")  # last resort: any logo-looking PNG
+    try:
+        cands = []
+        for f in os.listdir(assets):
+            fl = f.lower()
+            if fl.endswith(".png") and re.search(r"logo|applist|icon|tile", fl) and "contrast" not in fl:
+                p = os.path.join(assets, f)
+                cands.append((os.path.getsize(p), p))
+        if cands:
+            with open(max(cands)[1], "rb") as fh:
+                return fh.read()
+    except OSError:
+        pass
+    return None
+
+
+def get_icon_png(aid):
+    cache = os.path.join(ICON_DIR, f"{aid}.{ICON_VER}.png")
+    if os.path.isfile(cache):
+        with open(cache, "rb") as f:
+            return f.read() or None
+    a = APPS.get(aid)
+    if not a:
+        return None
+    if a.get("store"):
+        png = _store_logo(a.get("loc", ""))
+    else:
+        hicon = _icon_hicon_for_app(a)
+        png = _icon_png_from(hicon) if hicon else None
+    _atomic_write(cache, png or b"")
+    return png
+
+
+def get_file_icon_png(path):
+    """Icon for any .exe/.dll/.ico/.lnk path (used by the Startup page)."""
+    key = uuid.uuid5(uuid.NAMESPACE_URL, path.lower()).hex[:16]
+    cache = os.path.join(ICON_DIR, f"f{key}.{ICON_VER}.png")
+    if os.path.isfile(cache):
+        with open(cache, "rb") as f:
+            return f.read() or None
+    png = None
+    p = exe_from_cmd(path) or ""
+    if os.path.isfile(p) and p.lower().endswith((".exe", ".dll", ".ico", ".scr", ".cpl")):
+        hicon = _hicon_big(p)
+        png = _icon_png_from(hicon) if hicon else None
+    _atomic_write(cache, png or b"")
+    return png
+
+
+# ---------------- safety ----------------
+def subkeys(k):
+    i = 0
+    while True:
+        try:
+            yield wr.EnumKey(k, i)
+        except OSError:
+            return
+        i += 1
+
+
+def force_rmtree(p):
+    """Delete a folder even if files are read-only; falls back to cmd's rd for stubborn trees."""
+    import stat
+
+    def onerr(func, path, exc):
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except Exception:
+            pass
+
+    try:  # Python 3.12+ renamed onerror to onexc (onerror still works, but is deprecated)
+        shutil.rmtree(p, onexc=lambda func, path, exc: onerr(func, path, exc))
+    except TypeError:
+        shutil.rmtree(p, onerror=onerr)
+    if os.path.exists(p):
+        subprocess.run(["cmd", "/c", "rd", "/s", "/q", p], creationflags=CNW, capture_output=True)
+    return not os.path.exists(p)
+
+
+def reg_delete_tree(root, path, flag):
+    with wr.OpenKey(root, path, 0, wr.KEY_ALL_ACCESS | flag) as k:
+        while True:
+            try:
+                sub = wr.EnumKey(k, 0)
+            except OSError:
+                break
+            reg_delete_tree(root, path + "\\" + sub, flag)
+    wr.DeleteKeyEx(root, path, flag, 0)
+
+
+# ---------------- jobs ----------------
+JOB_CANCEL = set()
+MSI_MSG = {1602: "The uninstall was cancelled.", 1603: "Windows Installer hit a fatal error while removing it.",
+           1605: "Windows Installer says this program isn't installed any more.",
+           1618: "Another installation is already running. Finish it, then try again.",
+           1223: "The uninstall was cancelled."}
+
+
+def uninstall_failure(rc, cancelled):
+    if cancelled:
+        return "You stopped waiting. If its uninstaller is still open, finish it there and then refresh the list."
+    if rc in MSI_MSG:
+        return MSI_MSG[rc]
+    if rc == 5:
+        return ("Windows blocked it (access denied). Try Force uninstall." if is_admin() else
+                "Windows blocked it (access denied). Restart Purge as administrator and try again.")
+    if rc not in (None, 0):
+        return f"The uninstaller stopped with an error (code {rc}). Force uninstall can remove what's left."
+    return ("The uninstaller finished but Windows still lists the program. It was probably cancelled part-way, or it "
+            "needs a restart to finish. Refresh the list, or use Force uninstall.")
+
+
+def api_job_cancel(q, b):
+    JOB_CANCEL.add(str(b.get("id", "")))
+    return dict(ok=True)
+
+
+def run_uninstall(job, a, quiet):
+    if a.get("driver"):  # third-party driver package
+        if a.get("blocked"):
+            JOBS[job] = dict(state="done", removed=False, msg="Windows needs this driver to start, so Purge won't remove it.")
+            return
+        if not re.match(r"^oem\d+\.inf$", a.get("inf", "")):
+            JOBS[job] = dict(state="done", removed=False, msg="Invalid driver package name.")
+            return
+        if not is_admin():
+            JOBS[job] = dict(state="done", removed=False, msg="Removing drivers needs administrator rights. Click the pill at the bottom of the sidebar to restart Purge as administrator.")
+            return
+        JOBS[job] = dict(state="running", note="Removing the driver package…")
+        code, ok, msg = None, False, ""
+        try:
+            r = subprocess.run(["pnputil", "/delete-driver", a["inf"], "/uninstall", "/force"],
+                               capture_output=True, timeout=300, creationflags=CNW)
+            code = r.returncode
+            out = [l.strip() for l in r.stdout.decode("utf-8", "replace").splitlines() if l.strip()]
+            ok = code in (0, 3010)
+            msg = "" if ok else (out[-1][:160] if out else f"Windows returned code {code}.")
+        except Exception as e:
+            msg = str(e)
+        DRV_L.drop(a["id"])
+        add_history(dict(type="uninstall", name=a["name"], version=a["version"], ok=ok, size=0))
+        JOBS[job] = dict(state="done", removed=ok, reboot=code == 3010, msg=msg)
+        return
+    if a.get("store"):  # Microsoft Store (UWP) app
+        if not re.match(r"^[\w.\-~]+$", a.get("pfn", "")):
+            JOBS[job] = dict(state="done", removed=False, msg="Invalid package name")
+            return
+        JOBS[job] = dict(state="running", note="Removing the Store app…")
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                f"Remove-AppxPackage -Package '{a['pfn']}' -ErrorAction Stop"],
+                               capture_output=True, timeout=900, creationflags=CNW)
+            ok = r.returncode == 0
+            err = r.stderr.decode("utf-8", "replace").strip().splitlines()
+            msg = "" if ok else (err[0][:160] if err else "Windows refused to remove it.")
+        except Exception as e:
+            ok, msg = False, str(e)
+        STORE_L.drop(a["id"])
+        add_history(dict(type="uninstall", name=a["name"], version=a["version"], ok=ok, size=a["size"]))
+        JOBS[job] = dict(state="done", removed=ok, msg=msg)
+        return
+    cmd = build_cmd(a, quiet) or (build_cmd(a, False) if quiet else None)
+    if not cmd:
+        JOBS[job] = dict(state="done", removed=False, msg="This program has no uninstaller. Use Force uninstall.")
+        return
+    JOBS[job] = dict(state="running", note="Running its uninstaller - follow its window if one appears…")
+    rc, err = None, 0
+    try:
+        rc, err = run_command(cmd)
+        if rc is None and err not in (0, 1223):  # ShellExecute couldn't start it: fall back to the shell
+            subprocess.Popen(cmd, shell=True, creationflags=CNW).wait()
+            err = 0
+    except Exception as e:
+        JOBS[job] = dict(state="done", removed=False, msg=str(e))
+        return
+    if err == 1223:
+        JOBS[job] = dict(state="done", removed=False, msg="Cancelled at the Windows permission prompt.")
+        return
+    # Many uninstallers (NSIS, Squirrel, self-extracting ones) start a helper copy and exit straight away.
+    # Keep waiting while the entry is still listed, until it disappears or the user presses "Stop waiting".
+    deadline = time.time() + (900 if rc in (None, 0) else 8)
+    waited = False
+    while key_exists(a) and time.time() < deadline and job not in JOB_CANCEL:
+        if rc in (None, 0) and not waited:
+            JOBS[job] = dict(state="running", note="Waiting for the uninstaller to finish. If you already closed it, press Stop waiting.")
+            waited = True
+        time.sleep(0.5)
+    removed = not key_exists(a)
+    JOB_CANCEL.discard(job)
+    add_history(dict(type="uninstall", name=a["name"], version=a["version"], ok=removed, size=a["size"]))
+    JOBS[job] = dict(state="done", removed=removed, reboot=rc in (1641, 3010),
+                     msg="" if removed else uninstall_failure(rc, waited and rc in (None, 0) and time.time() < deadline))
+
+
+# ---------------- shared helpers for the tools ----------------
+def exe_from_cmd(cmd):
+    """Pull the executable path out of a command line like '"C:\\x y\\a.exe" /arg' or 'C:\\a.exe,0'."""
+    c = os.path.expandvars(str(cmd or "").strip())
+    if not c:
+        return None
+    if c.startswith('"'):
+        e = c.find('"', 1)
+        return c[1:e] if e > 0 else c[1:]
+    m = re.match(r"^(.+?\.(?:exe|com|bat|cmd|dll|sys|ico|scr|msc|cpl|chm|hlp))(?=[\s,]|$)", c, re.I)
+    return m.group(1) if m else c.split(" ")[0]
+
+
+def is_missing(path):
+    """True only when we are sure a file is gone (absolute local path, drive connected, no env tokens left)."""
+    if not path:
+        return False
+    p = os.path.expandvars(str(path).strip().strip('"'))
+    if "%" in p or not re.match(r"^[A-Za-z]:\\", p):
+        return False
+    if not os.path.exists(p[:3]):
+        return False  # drive not plugged in - not our business
+    return not os.path.exists(p)
+
+
+def inside(path, folder):
+    try:
+        p, f = os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.normpath(folder))
+        return p == f or p.startswith(f.rstrip("\\") + "\\")
+    except Exception:
+        return False
+
+
+def reg_values(k):
+    i = 0
+    while True:
+        try:
+            yield wr.EnumValue(k, i)
+        except OSError:
+            return
+        i += 1
+
+
+def ps_run(script, timeout=60, sta=False):
+    """Run a PowerShell snippet (hidden) and return stdout text."""
+    import base64
+    enc = base64.b64encode(("[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script).encode("utf-16-le")).decode()
+    cmd = ["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
+    if sta:
+        cmd.append("-STA")
+    cmd += ["-EncodedCommand", enc]
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=CNW)
+    return r.stdout.decode("utf-8", "replace").strip()
+
+
+def ps_json(script, timeout=60):
+    out = ps_run(script, timeout)
+    if not out:
+        return []
+    data = json.loads(out)
+    return data if isinstance(data, list) else [data]
+
+
+def _prune_jobs():
+    """Keep the job log from growing forever in a long session (oldest first)."""
+    while len(JOBS) > 200:
+        JOBS.pop(next(iter(JOBS)))
+
+
+def new_job(fn, *args):
+    job = uuid.uuid4().hex
+    JOBS[job] = dict(state="running")
+    _prune_jobs()
+
+    def runner():
+        try:
+            fn(job, *args)
+        except Exception as e:
+            JOBS[job] = dict(state="done", error=f"{type(e).__name__}: {e}")
+    threading.Thread(target=runner, daemon=True).start()
+    return job
+
+
+# ---------------- running uninstallers the way Explorer does (UAC prompts work) ----------------
+class _SEI(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", _VP), ("lpVerb", wt.LPCWSTR),
+                ("lpFile", wt.LPCWSTR), ("lpParameters", wt.LPCWSTR), ("lpDirectory", wt.LPCWSTR),
+                ("nShow", ctypes.c_int), ("hInstApp", _VP), ("lpIDList", _VP), ("lpClass", wt.LPCWSTR),
+                ("hkeyClass", _VP), ("dwHotKey", wt.DWORD), ("hIconOrMonitor", _VP), ("hProcess", _VP)]
+
+
+_shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SEI)]
+_shell32.ShellExecuteExW.restype = wt.BOOL
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_k32.WaitForSingleObject.argtypes = [_VP, wt.DWORD]
+_k32.WaitForSingleObject.restype = wt.DWORD
+_k32.GetExitCodeProcess.argtypes = [_VP, ctypes.POINTER(wt.DWORD)]
+_k32.CloseHandle.argtypes = [_VP]
+
+
+def split_cmd(cmd):
+    c = os.path.expandvars(str(cmd).strip())
+    if c.startswith('"'):
+        e = c.find('"', 1)
+        return (c[1:e], c[e + 1:].strip()) if e > 0 else (c[1:], "")
+    m = re.match(r"^(.+?\.(?:exe|com|bat|cmd|msc))(?:\s+(.*))?$", c, re.I)
+    if m:
+        return m.group(1), (m.group(2) or "")
+    p = c.split(" ", 1)
+    return p[0], (p[1] if len(p) > 1 else "")
+
+
+def run_command(cmd):
+    """Start `cmd` via ShellExecuteEx (so programs that need admin trigger the normal UAC prompt instead of
+    failing with 'requires elevation') and wait for it. Returns (exit_code or None, windows_error)."""
+    f, args = split_cmd(cmd)
+    info = _SEI()
+    info.cbSize = ctypes.sizeof(_SEI)
+    info.fMask = 0x40 | 0x400  # NOCLOSEPROCESS | FLAG_NO_UI
+    info.lpVerb, info.lpFile, info.lpParameters, info.nShow = "open", f, (args or None), 1
+    if not _shell32.ShellExecuteExW(ctypes.byref(info)):
+        return None, ctypes.get_last_error()
+    if info.hProcess:
+        try:
+            _k32.WaitForSingleObject(info.hProcess, 0xFFFFFFFF)
+            code = wt.DWORD()
+            _k32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
+            return int(code.value), 0
+        finally:
+            _k32.CloseHandle(info.hProcess)
+    return None, 0
+
+
+# ---------------- Microsoft Store apps ----------------
+class Swr:
+    """Stale-while-revalidate list: answers instantly from memory (or the copy saved on disk last time) and
+    refreshes in the background, so slow Windows queries never block the window."""
+
+    def __init__(self, name, fetch, build, ttl=300):
+        self.name, self.fetch, self.build, self.ttl = name, fetch, build, ttl
+        self.apps, self.t, self.busy = [], 0.0, False
+        self.lock = threading.Lock()
+
+    def _refresh(self):
+        try:
+            rows = self.fetch()
+            save_json(self.name + ".json", rows)
+            self.apps, self.t = self.build(rows), time.time()
+        except Exception:
+            pass
+        finally:
+            self.busy = False
+
+    def kick(self):
+        with self.lock:
+            if self.busy:
+                return
+            self.busy = True
+        threading.Thread(target=self._refresh, daemon=True).start()
+
+    def get(self, force=False):
+        if not self.apps:
+            rows = load_json(self.name + ".json", None)
+            if rows:
+                try:
+                    self.apps = self.build(rows)
+                except Exception:
+                    self.apps = []
+        if force or self.t == 0.0 or time.time() - self.t > self.ttl:
+            self.kick()
+        return self.apps, not self.busy
+
+    def drop(self, aid):
+        self.apps = [x for x in self.apps if x["id"] != aid]
+        self.t = 0.0
+
+
+
+
+def _pretty_store(n):
+    last = n.split(".")[-1] if "." in n else n
+    if len(last) < 3:
+        last = n
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", last).replace("_", " ").strip()
+
+
+def _fetch_store_rows():
+    return ps_json("Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.IsResourcePackage -and "
+                   "-not $_.NonRemovable -and $_.SignatureKind -ne 'System' -and $_.InstallLocation } | "
+                   "ForEach-Object { [pscustomobject]@{ n=$_.Name; f=$_.PackageFullName; p=$_.Publisher; "
+                   "v=$_.Version.ToString(); l=$_.InstallLocation } } | ConvertTo-Json -Compress", 120)
+
+
+def _build_store_apps(rows):
+    apps = []
+    for r in rows:
+        full = str(r.get("f") or "")
+        if not re.match(r"^[\w.\-~]+$", full):
+            continue
+        aid = "s" + uuid.uuid5(uuid.NAMESPACE_URL, full).hex[:11]
+        m = re.search(r"CN=([^,]+)", str(r.get("p") or ""))
+        pub = m.group(1).strip().strip('"') if m else ""
+        if re.match(r"^[0-9A-Fa-f\-]{30,}$", pub):
+            pub = ""
+        loc = str(r.get("l") or "")
+        try:
+            d = dt.datetime.fromtimestamp(os.path.getctime(loc))
+        except OSError:
+            d = None
+        old = APPS.get(aid) or {}
+        a = dict(id=aid, name=_pretty_store(str(r.get("n") or full)), publisher=pub, version=str(r.get("v") or ""),
+                 size=old.get("size", 0), sizedone=old.get("sizedone", False), date=d, loc=loc, kind="Store",
+                 uninstall="", quiet="", url="", icon="", comments="", store=True, pfn=full,
+                 reg="Store package: " + full)
+        APPS[aid] = a
+        apps.append(a)
+    return apps
+
+
+STORE_L = Swr("store_rows", _fetch_store_rows, _build_store_apps)
+
+
+def api_store(q, b):
+    apps, fresh = STORE_L.get(bool(b and b.get("refresh")))
+    return dict(apps=[public(x) for x in apps], fresh=fresh)
+
+
+# ---------------- native window / browser link / CSV save ----------------
+def focus_existing():
+    try:
+        h = _user32.FindWindowW(None, "Purge")
+        if h:
+            _user32.ShowWindow(h, 9)
+            _user32.SetForegroundWindow(h)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def api_mode(q, b):
+    return dict(native=NATIVE)
+
+
+def api_open_browser(q, b):
+    open_url(f"http://127.0.0.1:{PORT}/?t={TOKEN}")
+    return dict(ok=True)
+
+
+_DLG_HEAD = ("Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing;"
+             "$f=New-Object System.Windows.Forms.Form; $f.TopMost=$true; $f.ShowInTaskbar=$false;"
+             "$f.StartPosition='Manual'; $f.Location=New-Object System.Drawing.Point(-3000,-3000);"
+             "$f.Size=New-Object System.Drawing.Size(1,1); $f.Show();")
+
+
+def api_save_csv(q, b):
+    body = ("$d=New-Object System.Windows.Forms.SaveFileDialog; $d.Filter='CSV file (*.csv)|*.csv';"
+            "$d.FileName='installed-programs.csv'; if($d.ShowDialog($f) -eq 'OK'){$d.FileName}; $f.Close()")
+    try:
+        path = ps_run(_DLG_HEAD + body, timeout=600, sta=True)
+    except Exception:
+        path = ""
+    if path:
+        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write(str(b.get("text", "")))
+    return dict(path=path)
+
+
+# ---------------- Drivers (third-party driver packages in the driver store) ----------------
+BLOCK_DRV = {"HDC", "SCSIADAPTER", "PROCESSOR", "VOLUME", "VOLUMESNAPSHOT", "DISKDRIVE", "COMPUTER"}
+DRV_WARN = {
+    "DISPLAY": "Your screen may flicker while Windows switches to a basic display driver.",
+    "NET": "You may lose the network connection until a driver is installed again.",
+    "BLUETOOTH": "Bluetooth stops working until a driver is installed again.",
+    "MEDIA": "Sound stops working until a driver is installed again.",
+    "USB": "The device may stop working until a driver is installed again.",
+}
+
+
+def _fetch_driver_rows():
+    return ps_json("Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.InfName -like 'oem*.inf' } | "
+                   "ForEach-Object { [pscustomobject]@{ inf=$_.InfName; prov=$_.DriverProviderName; cls=$_.DeviceClass; "
+                   "ver=$_.DriverVersion; date=$(if($_.DriverDate){$_.DriverDate.ToString('yyyy-MM-dd')}else{''}); "
+                   "dev=$_.DeviceName } } | ConvertTo-Json -Compress", 120)
+
+
+def _build_driver_apps(rows):
+    groups = {}
+    for r in rows:
+        inf = str(r.get("inf") or "").lower()
+        if not re.match(r"^oem\d+\.inf$", inf):
+            continue
+        g = groups.setdefault(inf, dict(devs=[], prov=str(r.get("prov") or ""), cls=str(r.get("cls") or ""),
+                                        ver=str(r.get("ver") or ""), date=str(r.get("date") or "")))
+        d = str(r.get("dev") or "").strip()
+        if d and d not in g["devs"]:
+            g["devs"].append(d)
+    apps = []
+    for inf, g in sorted(groups.items()):
+        devs = g["devs"]
+        name = (devs[0] + (f" +{len(devs) - 1} more" if len(devs) > 1 else "")) if devs else f"{g['prov'] or 'Unknown'} driver"
+        aid = "d" + uuid.uuid5(uuid.NAMESPACE_URL, "drv|" + inf).hex[:11]
+        try:
+            d = dt.datetime.strptime(g["date"], "%Y-%m-%d")
+        except ValueError:
+            d = None
+        cls = g["cls"]
+        a = dict(id=aid, name=name, publisher=g["prov"], version=g["ver"], size=0, sizedone=True, date=d, loc="",
+                 kind="Driver", uninstall="", quiet="", url="", icon="",
+                 comments=("Used by: " + ", ".join(devs[:6]) + (" …" if len(devs) > 6 else "")) if devs else "",
+                 driver=True, inf=inf, cls=cls, blocked=cls.upper() in BLOCK_DRV,
+                 warn=DRV_WARN.get(cls.upper(), "Windows switches the device back to a basic driver, or it stops "
+                                                "working until you install one again."),
+                 reg=f"Driver package {inf} · {cls or 'unknown class'}")
+        APPS[aid] = a
+        apps.append(a)
+    return apps
+
+
+DRV_L = Swr("driver_rows", _fetch_driver_rows, _build_driver_apps)
+
+
+def api_drivers(q, b):
+    apps, fresh = DRV_L.get(bool(b and b.get("refresh")))
+    return dict(apps=[public(x) for x in apps], fresh=fresh)
+
+
+def source_of(a):
+    if a.get("driver"):
+        return "Driver"
+    if a.get("store"):
+        return "Store"
+    if re.match(r"^\s*microsoft", a.get("publisher", ""), re.I):
+        return "Microsoft"
+    return "User" if a.get("kind") == "User" else "All users"
+
+
+# ---------------- registry cleaner ----------------
+HROOT = {"HKLM": wr.HKEY_LOCAL_MACHINE, "HKCU": wr.HKEY_CURRENT_USER}
+RC_AREAS = [
+    ("programs", "Installed programs", "Uninstall entries whose uninstaller is gone", True),
+    ("startup", "Startup entries", "Auto-start items pointing to missing programs", True),
+    ("paths", "Application paths", "App Paths registrations for missing .exe files", True),
+    ("types", "File handlers", "'Open with' handlers for programs that no longer exist", True),
+    ("menu", "Context-menu handlers", "Right-click extensions whose DLL is missing", True),
+    ("services", "Windows services", "Service entries whose program file is gone", True),
+    ("firewall", "Firewall rules", "Allow-rules for programs that were removed", True),
+    ("fonts", "Fonts", "Font registrations without a font file", True),
+    ("sounds", "Sound events", "Sound scheme entries pointing to missing .wav files", True),
+    ("help", "Help files", "Help-file locations that no longer exist", True),
+    ("history", "App history & caches", "MUI-cache and compatibility records of deleted programs", True),
+    ("ifeo", "Debugger hijacks", "Image-file debugger entries pointing nowhere", True),
+    ("dlls", "Shared DLLs", "Shared-DLL counters for missing files (advanced)", False),
+    ("com", "ActiveX / COM", "Class registrations with a missing DLL/EXE (advanced, slow)", False),
+]
+RC_FOUND = {}  # finding id -> finding (results of the last scan, the only things clean() will touch)
+RC_LOCK = threading.Lock()
+RC_DIR = os.path.join(DATA, "backups")
+os.makedirs(RC_DIR, exist_ok=True)
+
+
+def _fid(hive, view, path, name):
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"{hive}|{view}|{path}|{name}".lower()).hex[:14]
+
+
+def _ropen(hive, path, view=64, write=False):
+    acc = (wr.KEY_ALL_ACCESS if write else wr.KEY_READ) | VIEWS[view]
+    return wr.OpenKey(HROOT[hive], path, 0, acc)
+
+
+def _scan_area(area, add):
+    UN = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    RUNP = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    windir = os.path.normcase(env("WINDIR"))
+
+    def not_windows(p):
+        return not os.path.normcase(os.path.expandvars(p)).startswith(windir)
+
+    if area == "programs":
+        for hive, view, path in (("HKLM", 64, UN), ("HKLM", 32, UN), ("HKCU", 64, UN)):
+            try:
+                k = _ropen(hive, path, view)
+            except OSError:
+                continue
+            with k:
+                for sub in list(subkeys(k)):
+                    try:
+                        with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[view]) as s:
+                            def g(n):
+                                try:
+                                    return wr.QueryValueEx(s, n)[0]
+                                except OSError:
+                                    return ""
+                            name, us, qs = g("DisplayName"), str(g("UninstallString")), str(g("QuietUninstallString"))
+                    except OSError:
+                        continue
+                    if not name or not (us or qs) or re.search(r"msiexec", us + qs, re.I):
+                        continue
+                    ex = [e for e in (exe_from_cmd(us), exe_from_cmd(qs)) if e]
+                    if ex and all(is_missing(e) for e in ex):
+                        add("programs", f"{name} — its uninstaller no longer exists", hive, view, f"{path}\\{sub}", None, ex[0], "key")
+    elif area == "startup":
+        for hive, view in (("HKCU", 64), ("HKLM", 64), ("HKLM", 32)):
+            for sub in (RUNP, RUNP + "Once"):
+                try:
+                    k = _ropen(hive, sub, view)
+                except OSError:
+                    continue
+                with k:
+                    for n, v, _t in list(reg_values(k)):
+                        ex = exe_from_cmd(v)
+                        if is_missing(ex):
+                            add("startup", f"Startup item '{n}' points to a missing program", hive, view, sub, n, ex, "value")
+    elif area == "paths":
+        for hive, view in (("HKLM", 64), ("HKLM", 32), ("HKCU", 64)):
+            base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
+            try:
+                k = _ropen(hive, base, view)
+            except OSError:
+                continue
+            with k:
+                for sub in list(subkeys(k)):
+                    try:
+                        with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[view]) as s:
+                            v = wr.QueryValueEx(s, "")[0]
+                    except OSError:
+                        continue
+                    ex = exe_from_cmd(v)
+                    if is_missing(ex) and not_windows(ex):
+                        add("paths", f"App path '{sub}' points to a missing file", hive, view, f"{base}\\{sub}", None, ex, "key")
+    elif area == "types":
+        for hive in ("HKLM", "HKCU"):
+            base = (r"SOFTWARE\Classes" if hive == "HKLM" else r"Software\Classes") + r"\Applications"
+            try:
+                k = _ropen(hive, base)
+            except OSError:
+                continue
+            with k:
+                for sub in list(subkeys(k)):
+                    try:
+                        with _ropen(hive, f"{base}\\{sub}\\shell\\open\\command") as s:
+                            v = wr.QueryValueEx(s, "")[0]
+                    except OSError:
+                        continue
+                    ex = exe_from_cmd(v)
+                    if is_missing(ex) and not_windows(ex):
+                        add("types", f"'Open with' handler {sub} points to a missing program", hive, 64, f"{base}\\{sub}", None, ex, "key")
+    elif area == "menu":
+        def clsid_ok(guid):
+            for hive, view, root in (("HKLM", 64, r"SOFTWARE\Classes\CLSID"), ("HKLM", 32, r"SOFTWARE\Classes\CLSID"),
+                                     ("HKCU", 64, r"Software\Classes\CLSID")):
+                try:
+                    with _ropen(hive, f"{root}\\{guid}", view) as c:
+                        pass
+                except OSError:
+                    continue
+                for sk in ("InprocServer32", "LocalServer32"):
+                    try:
+                        with _ropen(hive, f"{root}\\{guid}\\{sk}", view) as s:
+                            ex = exe_from_cmd(wr.QueryValueEx(s, "")[0])
+                            return (not is_missing(ex)), ex
+                    except OSError:
+                        continue
+                return True, ""  # CLSID exists but has no server path we can judge
+            return False, ""
+        for hive in ("HKLM", "HKCU"):
+            cls = r"SOFTWARE\Classes" if hive == "HKLM" else r"Software\Classes"
+            for baseName in ("*", "Directory", "Folder", "AllFilesystemObjects", r"Directory\Background", "Drive"):
+                p = f"{cls}\\{baseName}\\shellex\\ContextMenuHandlers"
+                try:
+                    k = _ropen(hive, p)
+                except OSError:
+                    continue
+                with k:
+                    for sub in list(subkeys(k)):
+                        try:
+                            with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[64]) as s:
+                                v = str(wr.QueryValueEx(s, "")[0]).strip()
+                        except OSError:
+                            continue
+                        if not re.match(r"^\{[0-9A-Fa-f\-]{36}\}$", v):
+                            continue
+                        ok, ex = clsid_ok(v)
+                        if not ok:
+                            add("menu", f"Right-click handler '{sub}' ({baseName}) has no working extension", hive, 64, f"{p}\\{sub}", None, ex or v, "key")
+    elif area == "services":
+        base = r"SYSTEM\CurrentControlSet\Services"
+        try:
+            k = _ropen("HKLM", base)
+        except OSError:
+            return
+        with k:
+            for sub in list(subkeys(k)):
+                try:
+                    with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[64]) as s:
+                        typ = wr.QueryValueEx(s, "Type")[0]
+                        img = str(wr.QueryValueEx(s, "ImagePath")[0])
+                except OSError:
+                    continue
+                if typ not in (0x10, 0x20, 0x110, 0x120):
+                    continue  # skip drivers
+                ex = exe_from_cmd(img)
+                if is_missing(ex) and not_windows(ex):
+                    add("services", f"Service '{sub}' — program file is missing", "HKLM", 64, f"{base}\\{sub}", None, ex, "key")
+    elif area == "firewall":
+        base = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules"
+        try:
+            k = _ropen("HKLM", base)
+        except OSError:
+            return
+        with k:
+            for n, v, t in list(reg_values(k)):
+                if t != wr.REG_SZ:
+                    continue
+                m = re.search(r"\|App=([^|]+)\|", str(v))
+                if not m:
+                    continue
+                ex = m.group(1).strip()
+                if is_missing(ex) and not_windows(ex):
+                    nm = re.search(r"\|Name=([^|]+)\|", str(v))
+                    add("firewall", f"Firewall rule '{nm.group(1) if nm else n}' allows a missing program", "HKLM", 64, base, n, ex, "value")
+    elif area == "fonts":
+        for hive, base in (("HKLM", r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"),
+                           ("HKCU", r"Software\Microsoft\Windows NT\CurrentVersion\Fonts")):
+            try:
+                k = _ropen(hive, base)
+            except OSError:
+                continue
+            with k:
+                for n, v, t in list(reg_values(k)):
+                    if t != wr.REG_SZ or not v:
+                        continue
+                    p = os.path.expandvars(str(v))
+                    if not re.match(r"^[A-Za-z]:\\", p):
+                        p = os.path.join(env("WINDIR"), "Fonts", p)
+                    if is_missing(p):
+                        add("fonts", f"Font '{n}' has no font file", hive, 64, base, n, p, "value")
+    elif area == "sounds":
+        base = r"AppEvents\Schemes\Apps"
+        try:
+            k = _ropen("HKCU", base)
+        except OSError:
+            return
+        with k:
+            for app in list(subkeys(k)):
+                try:
+                    ak = wr.OpenKey(k, app, 0, wr.KEY_READ)
+                except OSError:
+                    continue
+                with ak:
+                    for ev in list(subkeys(ak)):
+                        p = f"{base}\\{app}\\{ev}\\.Current"
+                        try:
+                            with _ropen("HKCU", p) as s:
+                                v = str(wr.QueryValueEx(s, "")[0])
+                        except OSError:
+                            continue
+                        if v and is_missing(v):
+                            add("sounds", f"Sound for '{app} · {ev}' points to a missing file", "HKCU", 64, p, "", v, "value")
+    elif area == "help":
+        for hive, base in (("HKLM", r"SOFTWARE\Microsoft\Windows\Help"), ("HKCU", r"Software\Microsoft\Windows\Help"),
+                           ("HKLM", r"SOFTWARE\Microsoft\Windows\HTML Help"), ("HKCU", r"Software\Microsoft\Windows\HTML Help")):
+            try:
+                k = _ropen(hive, base)
+            except OSError:
+                continue
+            with k:
+                for n, v, t in list(reg_values(k)):
+                    if t == wr.REG_SZ and is_missing(v) and not_windows(v):
+                        add("help", f"Help location '{n}' no longer exists", hive, 64, base, n, v, "value")
+    elif area == "history":
+        mui = r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"
+        try:
+            k = _ropen("HKCU", mui)
+        except OSError:
+            k = None
+        if k:
+            with k:
+                for n, v, t in list(reg_values(k)):
+                    p = re.sub(r"\.(FriendlyAppName|ApplicationCompany)$", "", n)
+                    if p != n and is_missing(p):
+                        add("history", f"Cached name of deleted program {os.path.basename(p)}", "HKCU", 64, mui, n, p, "value")
+        store = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store"
+        try:
+            k = _ropen("HKCU", store)
+        except OSError:
+            return
+        with k:
+            for n, v, t in list(reg_values(k)):
+                if is_missing(n):
+                    add("history", f"Compatibility record of deleted program {os.path.basename(n)}", "HKCU", 64, store, n, n, "value")
+    elif area == "ifeo":
+        base = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options"
+        for view in (64, 32):
+            try:
+                k = _ropen("HKLM", base, view)
+            except OSError:
+                continue
+            with k:
+                for sub in list(subkeys(k)):
+                    try:
+                        with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[view]) as s:
+                            dbg = str(wr.QueryValueEx(s, "Debugger")[0])
+                    except OSError:
+                        continue
+                    ex = exe_from_cmd(dbg)
+                    if is_missing(ex):
+                        add("ifeo", f"'{sub}' is redirected to a debugger that doesn't exist", "HKLM", view, f"{base}\\{sub}", "Debugger", ex, "value")
+    elif area == "dlls":
+        for view in (64, 32):
+            base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs"
+            try:
+                k = _ropen("HKLM", base, view)
+            except OSError:
+                continue
+            with k:
+                for n, v, t in list(reg_values(k)):
+                    if is_missing(n) and not_windows(n):
+                        add("dlls", f"Shared file {os.path.basename(n)} is missing", "HKLM", view, base, n, n, "value")
+    elif area == "com":
+        count = 0
+        for view in (64, 32):
+            base = r"SOFTWARE\Classes\CLSID"
+            try:
+                k = _ropen("HKLM", base, view)
+            except OSError:
+                continue
+            with k:
+                for guid in list(subkeys(k)):
+                    for sk in ("InprocServer32", "LocalServer32"):
+                        try:
+                            with _ropen("HKLM", f"{base}\\{guid}\\{sk}", view) as s:
+                                ex = exe_from_cmd(wr.QueryValueEx(s, "")[0])
+                        except OSError:
+                            continue
+                        if is_missing(ex) and not_windows(ex) and "mscoree" not in str(ex).lower():
+                            add("com", f"Component {guid} needs a file that is gone", "HKLM", view, f"{base}\\{guid}", None, ex, "key")
+                            count += 1
+                            break
+                    if count >= 1500:
+                        return
+
+
+def rc_scan_job(job, areas):
+    ignored = load_json("ignore.json", {})
+    found, seen = [], set()
+    titles = {a[0]: a[1] for a in RC_AREAS}
+
+    def add(area, desc, hive, view, path, name, data, kind):
+        fid = _fid(hive, view, path, name)
+        if fid in seen or fid in ignored:
+            return
+        seen.add(fid)
+        f = dict(id=fid, area=area, area_title=titles[area], desc=desc, hive=hive, view=view, path=path,
+                 name=name, data=str(data or ""), kind=kind,
+                 loc=f"{hive}\\{path}" + (f"  ›  {name if name else '(Default)'}" if kind == "value" else ""))
+        found.append(f)
+
+    for i, area in enumerate(areas):
+        JOBS[job] = dict(state="running", step=i, total=len(areas), area=titles.get(area, area), found=len(found))
+        try:
+            _scan_area(area, add)
+        except Exception:
+            pass
+    with RC_LOCK:
+        RC_FOUND.clear()
+        RC_FOUND.update({f["id"]: f for f in found})
+    st = load_json("rc_stats.json", {})
+    st["last"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    save_json("rc_stats.json", st)
+    pub = [{k: f[k] for k in ("id", "area", "area_title", "desc", "loc", "data", "kind")} for f in found]
+    JOBS[job] = dict(state="done", items=pub, last=st["last"])
+
+
+def _enc(data, typ):
+    if isinstance(data, (bytes, bytearray)):
+        return bytes(data).hex()
+    return data
+
+
+def _dump_key(hive, view, path, depth=0):
+    out = dict(values=[], subkeys={})
+    with _ropen(hive, path, view) as k:
+        for n, v, t in reg_values(k):
+            out["values"].append([n, t, _enc(v, t)])
+        if depth < 12:
+            for s in list(subkeys(k)):
+                out["subkeys"][s] = _dump_key(hive, view, f"{path}\\{s}", depth + 1)
+    return out
+
+
+def _dec(typ, v):
+    if typ in (wr.REG_SZ, wr.REG_EXPAND_SZ, wr.REG_MULTI_SZ, wr.REG_DWORD, wr.REG_QWORD):
+        return v
+    return bytes.fromhex(v) if isinstance(v, str) else (v or b"")
+
+
+def _restore_tree(hive, view, path, tree):
+    k = wr.CreateKeyEx(HROOT[hive], path, 0, wr.KEY_ALL_ACCESS | VIEWS[view])
+    try:
+        for n, t, v in tree["values"]:
+            wr.SetValueEx(k, n, 0, t, _dec(t, v))
+    finally:
+        wr.CloseKey(k)
+    for s, sub in tree["subkeys"].items():
+        _restore_tree(hive, view, f"{path}\\{s}", sub)
+
+
+def api_reg_areas(q, b):
+    st = load_json("rc_stats.json", {})
+    return dict(areas=[dict(id=a[0], title=a[1], desc=a[2], on=a[3]) for a in RC_AREAS],
+                last=st.get("last", ""), solved=st.get("solved", 0), auto=bool(settings().get("rc_auto", False)))
+
+
+def api_reg_scan(q, b):
+    valid = {a[0] for a in RC_AREAS}
+    areas = [a for a in b.get("areas", []) if a in valid]
+    return dict(job=new_job(rc_scan_job, areas))
+
+
+def api_reg_clean(q, b):
+    with RC_LOCK:
+        todo = [RC_FOUND[i] for i in b.get("ids", []) if i in RC_FOUND]
+    if not todo:
+        return dict(done=0, failed=0)
+    backup, errs = [], 0
+    for f in todo:  # 1) back everything up first so Restore always works
+        try:
+            if f["kind"] == "key":
+                backup.append(dict(hive=f["hive"], view=f["view"], path=f["path"], name=None, tree=_dump_key(f["hive"], f["view"], f["path"])))
+            else:
+                with _ropen(f["hive"], f["path"], f["view"]) as k:
+                    v, t = wr.QueryValueEx(k, f["name"] or "")
+                backup.append(dict(hive=f["hive"], view=f["view"], path=f["path"], name=f["name"] or "", value=[t, _enc(v, t)]))
+        except OSError:
+            errs += 1
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    with open(os.path.join(RC_DIR, f"{stamp}.json"), "w", encoding="utf-8") as fh:
+        json.dump(dict(t=dt.datetime.now().strftime("%Y-%m-%d %H:%M"), items=backup,
+                       titles=[f["desc"] for f in todo][:50]), fh)
+    done = failed = 0
+    for f in todo:  # 2) delete
+        try:
+            if f["kind"] == "key":
+                reg_delete_tree(HROOT[f["hive"]], f["path"], VIEWS[f["view"]])
+            else:
+                with _ropen(f["hive"], f["path"], f["view"], write=True) as k:
+                    wr.DeleteValue(k, f["name"] or "")
+            done += 1
+            with RC_LOCK:
+                RC_FOUND.pop(f["id"], None)
+        except OSError:
+            failed += 1
+    st = load_json("rc_stats.json", {})
+    st["solved"] = st.get("solved", 0) + done
+    save_json("rc_stats.json", st)
+    add_history(dict(type="registry", name=f"{done} registry problem(s) fixed", ok=failed == 0, count=done, size=0))
+    return dict(done=done, failed=failed, solved=st["solved"], backup=stamp)
+
+
+def api_reg_backups(q, b):
+    out = []
+    for fn in sorted(os.listdir(RC_DIR), reverse=True):
+        if fn.endswith(".json"):
+            d = load_json(os.path.join("backups", fn), {})
+            out.append(dict(name=fn[:-5], t=d.get("t", fn), count=len(d.get("items", [])), titles=d.get("titles", [])[:3]))
+    return dict(items=out)
+
+
+def api_reg_restore(q, b):
+    name = re.sub(r"[^0-9\-]", "", str(b.get("name", "")))
+    d = load_json(os.path.join("backups", name + ".json"), None)
+    if not d:
+        return dict(ok=False, msg="Backup not found")
+    ok = bad = 0
+    for it in d["items"]:
+        try:
+            if it.get("tree") is not None:
+                _restore_tree(it["hive"], it["view"], it["path"], it["tree"])
+            else:
+                k = wr.CreateKeyEx(HROOT[it["hive"]], it["path"], 0, wr.KEY_ALL_ACCESS | VIEWS[it["view"]])
+                t, v = it["value"]
+                wr.SetValueEx(k, it["name"], 0, t, _dec(t, v))
+                wr.CloseKey(k)
+            ok += 1
+        except OSError:
+            bad += 1
+    return dict(ok=bad == 0, restored=ok, failed=bad)
+
+
+def api_reg_backup_delete(q, b):
+    name = re.sub(r"[^0-9\-]", "", str(b.get("name", "")))
+    try:
+        os.remove(os.path.join(RC_DIR, name + ".json"))
+    except OSError:
+        pass
+    return dict(ok=True)
+
+
+def api_reg_ignore(q, b):
+    ig = load_json("ignore.json", {})
+    with RC_LOCK:
+        for i in b.get("ids", []):
+            f = RC_FOUND.get(i)
+            if f:
+                ig[i] = dict(desc=f["desc"], loc=f["loc"])
+                RC_FOUND.pop(i, None)
+    save_json("ignore.json", ig)
+    return dict(ok=True)
+
+
+def api_reg_ignored(q, b):
+    ig = load_json("ignore.json", {})
+    for i in b.get("remove", []):
+        ig.pop(i, None)
+    if b.get("remove"):
+        save_json("ignore.json", ig)
+    return dict(items=[dict(id=i, **v) for i, v in ig.items()])
+
+
+# ---------------- file / folder pickers ----------------
+
+
+def api_pick(q, b):
+    kind = b.get("kind", "file")
+    head = _DLG_HEAD
+    if kind == "folder":
+        body = ("$d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Select the program folder';"
+                "$d.ShowNewFolderButton=$false; if($d.ShowDialog($f) -eq 'OK'){$d.SelectedPath}; $f.Close()")
+    else:
+        body = ("$d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Select the program file';"
+                "$d.Filter='Programs (*.exe)|*.exe|All files (*.*)|*.*'; if($d.ShowDialog($f) -eq 'OK'){$d.FileName}; $f.Close()")
+    try:
+        return dict(path=ps_run(head + body, timeout=600, sta=True))
+    except Exception:
+        return dict(path="")
+
+
+# ---------------- advanced scan + force uninstall ----------------
+ADV = {}  # plan id -> {"items": {id: item}, "name": str}
+GROUPS = ["Installed programs", "Running processes", "Services", "Drivers", "Scheduled tasks", "Startup items", "Shortcuts",
+          "Context menu", "Firewall rules", "Files & folders", "Registry keys", "Registry values"]
+BAM_BASE = r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings"
+VALUE_LOCS = [
+    ("HKCU", 64, r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache", "App name cache"),
+    ("HKCU", 64, r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store", "Compatibility record"),
+    ("HKCU", 64, r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", "Compatibility setting"),
+    ("HKLM", 64, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", "Compatibility setting"),
+    ("HKCU", 64, r"Software\Microsoft\Windows\CurrentVersion\Explorer\FeatureUsage\AppSwitched", "Usage record"),
+    ("HKCU", 64, r"Software\Microsoft\Windows\CurrentVersion\Explorer\FeatureUsage\ShowJumpView", "Usage record"),
+    ("HKLM", 64, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\Folders", "Installer folder record"),
+]
+VALUE_KEYS = {v[2].lower() for v in VALUE_LOCS}
+KEY_PARENTS = {r"software\classes\applications", r"software\microsoft\windows\currentversion\app paths"}
+ORDER = {"process": 0, "service": 1, "driver": 1.5, "task": 2, "firewall": 2.5, "run": 3, "entry": 4, "ctxmenu": 4.5,
+         "path": 5, "regkey": 6, "regval": 7}
+_k32.OpenProcess.restype, _k32.OpenProcess.argtypes = _VP, [wt.DWORD, wt.BOOL, wt.DWORD]
+_k32.QueryFullProcessImageNameW.argtypes = [_VP, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+_k32.MoveFileExW.argtypes = [wt.LPCWSTR, wt.LPCWSTR, wt.DWORD]
+
+
+# ----- what must never be deleted -----
+def _known_dirs_uncached():
+    out = set()
+
+    def add(p):
+        p = os.path.expandvars(str(p or "").strip())
+        if p and re.match(r"^[A-Za-z]:", p):
+            out.add(os.path.normcase(os.path.normpath(p)))
+    for v in ("WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "ProgramData",
+              "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemDrive", "PUBLIC", "TEMP", "TMP", "OneDrive",
+              "OneDriveConsumer", "OneDriveCommercial"):
+        add(env(v))
+    up = env("USERPROFILE")
+    for sub in ("Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos", "Saved Games", "Contacts",
+                "Favorites", "Links", "Searches", "3D Objects", r"AppData\LocalLow", r"AppData\Local\Programs",
+                r"AppData\Roaming\Microsoft", r"AppData\Local\Microsoft", "OneDrive"):
+        add(os.path.join(up, sub))
+    add(os.path.dirname(up))
+    for sub in ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"):
+        add(os.path.join(env("PUBLIC"), sub))
+    try:  # folders the user may have moved elsewhere (Downloads on D:, etc.)
+        with wr.OpenKey(wr.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            for _n, v, _t in reg_values(k):
+                add(v)
+    except OSError:
+        pass
+    return out
+
+
+_KD = dict(t=0.0, v=set())
+
+
+def known_dirs():
+    if time.time() - _KD["t"] > 30:  # read once, not once per candidate folder
+        _KD["v"], _KD["t"] = _known_dirs_uncached(), time.time()
+    return _KD["v"]
+
+
+def self_paths():
+    out = []
+    for p in (sys.executable, os.path.abspath(sys.argv[0]), DATA, BASE_DIR):
+        if p:
+            out.append(os.path.normcase(os.path.normpath(p)))
+    return out
+
+
+def _within(n, base):
+    return n == base or n.startswith(base.rstrip("\\") + "\\")
+
+
+def safe_folder(p):
+    """True only for a dedicated program folder: never a personal/system folder, never a folder that contains one
+    of those, and never a folder that contains Purge itself."""
+    p = os.path.normpath(str(p))
+    if not os.path.isdir(p):
+        return False
+    _, tail = os.path.splitdrive(p)
+    if len([x for x in tail.split(os.sep) if x]) < 2:
+        return False
+    n = os.path.normcase(p)
+    for k in known_dirs():
+        if k == n or _within(k, n):
+            return False
+    return not any(_within(s, n) for s in self_paths())
+
+
+def safe_file(p):
+    p = os.path.normpath(str(p))
+    if not os.path.isfile(p):
+        return False
+    n = os.path.normcase(p)
+    if any(_within(n, s) for s in self_paths()):
+        return False
+    wd = os.path.normcase(env("WINDIR"))
+    return not (wd and _within(n, wd)) and "\\windowsapps\\" not in n
+
+
+def proc_path(pid):
+    h = _k32.OpenProcess(0x1000, False, int(pid))
+    if not h:
+        return None
+    try:
+        buf, n = ctypes.create_unicode_buffer(1024), wt.DWORD(1024)
+        return buf.value if _k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) else None
+    finally:
+        _k32.CloseHandle(h)
+
+
+# ----- names / matching -----
+def clean_stem(s):
+    toks = [t for t in re.split(r"[\s._\-]+", s) if t]
+    drop = {"win", "windows", "x64", "x86", "amd64", "arm64", "64bit", "32bit", "portable", "setup", "installer",
+            "install", "release", "prerelease", "prelease", "pre", "beta", "alpha", "final", "stable", "msi", "exe"}
+    keep = [t for t in toks if not re.match(r"^v?\d+[a-z]?$", t, re.I) and t.lower() not in drop]
+    return "".join(keep) if keep else s
+
+
+def anchor_cands(anc):
+    c = {norm(clean_name(anc["name"])), norm(anc["name"]), norm(clean_stem(anc["name"]))}
+    if anc.get("stem"):
+        c |= {norm(anc["stem"]), norm(clean_stem(anc["stem"]))}
+    if anc.get("folder"):
+        c.add(norm(os.path.basename(anc["folder"])))
+    return {x for x in c if len(x) >= 4 and x not in GENERIC}
+
+
+def _nd(p):
+    return re.sub(r"^[a-z]:", "", os.path.normpath(os.path.expandvars(str(p))).lower())
+
+
+def make_matcher(anc):
+    """Returns M(text) -> True when the text mentions the picked file or anything inside the picked folder
+    (drive letter ignored so '\\Device\\HarddiskVolume3\\...' style paths match too)."""
+    pats, exact = [], set()
+    if anc.get("exe"):
+        pats.append(_nd(anc["exe"]))
+    if anc.get("folder"):
+        f = _nd(anc["folder"])
+        pats.append(f + "\\")
+        exact.add(f)
+    pats = [p for p in pats if len(p) > 4]
+
+    def M(text):
+        t = str(text or "").lower().replace("/", "\\")
+        if exact and _nd(t.strip().strip('"')).rstrip("\\") in exact:
+            return True
+        return any(p in t for p in pats)
+    return M
+
+
+def mk(kind, group, label, detail, checked=True, **kw):
+    return dict(kind=kind, group=group, label=label, detail=detail, checked=checked, **kw)
+
+
+# ----- scan phases -----
+def _p_entries(anc, M, cands, add, ctx):
+    an = norm(clean_name(anc["name"]))
+    for a in ctx["apps"]:
+        am = norm(clean_name(a["name"]))
+        name_hit = len(an) >= 4 and an not in GENERIC and (am == an or (len(an) >= 6 and (an in am or am in an)))
+        if (a["loc"] and M(a["loc"] + "\\")) or M(a["uninstall"]) or name_hit:
+            add(mk("entry", "Installed programs", f"Remove from installed programs: {a['name']}", reg_path(a), app=a["id"]))
+
+
+def _p_procs(anc, M, cands, add, ctx):
+    me, selfp = {os.getpid(), os.getppid()}, self_paths()
+    for r in ctx["procs"]():
+        p = r.get("ExecutablePath") or ""
+        try:
+            pid = int(r["ProcessId"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        n = os.path.normcase(os.path.normpath(p)) if p else ""
+        if pid in me or not p or not M(p) or any(_within(n, s) for s in selfp):
+            continue
+        add(mk("process", "Running processes", f"Stop {os.path.basename(p)}", p, pid=pid, exe=p))
+
+
+def _p_services(anc, M, cands, add, ctx):
+    try:
+        k = _ropen("HKLM", r"SYSTEM\CurrentControlSet\Services")
+    except OSError:
+        return
+    with k:
+        for sub in list(subkeys(k)):
+            img, typ = "", 0
+            try:
+                with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[64]) as s:
+                    try:
+                        img = os.path.expandvars(str(wr.QueryValueEx(s, "ImagePath")[0]))
+                    except OSError:
+                        pass
+                    try:
+                        typ = int(wr.QueryValueEx(s, "Type")[0])
+                    except (OSError, ValueError, TypeError):
+                        pass
+            except OSError:
+                continue
+            is_drv = typ in (1, 2, 8)  # kernel / file-system / recognizer drivers
+            if img and M(img):
+                if is_drv:
+                    add(mk("service", "Drivers", f"Remove driver service {sub}", img, svc=sub))
+                else:
+                    add(mk("service", "Services", f"Remove service {sub}", img, svc=sub))
+            elif is_drv and len(norm(sub)) >= 4 and norm(sub) in cands:
+                add(mk("service", "Drivers", f"Remove driver service {sub}", img or "kernel driver", svc=sub))
+
+
+def _fetch_drivers():
+    return ps_json("Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.InfName -like 'oem*.inf' } | ForEach-Object { "
+                   "[pscustomobject]@{ inf=$_.InfName; prov=$_.DriverProviderName; dev=$_.DeviceName; ver=$_.DriverVersion } } | "
+                   "ConvertTo-Json -Compress", 90)
+
+
+def _p_drivers(anc, M, cands, add, ctx):
+    """Third-party driver packages in the Windows driver store that belong to this program's publisher or name."""
+    pub = norm(anc.get("publisher", ""))
+    pub = pub if len(pub) >= 4 and pub not in GENERIC else ""
+    seen = set()
+    for r in ctx["drivers"]():
+        inf, prov = str(r.get("inf") or "").lower(), str(r.get("prov") or "")
+        if not re.match(r"^oem\d{1,5}\.inf$", inf) or inf in seen:
+            continue
+        pn, dn = norm(prov), norm(str(r.get("dev") or ""))
+        if pn in ("microsoft", "") or not ((pub and pn == pub) or (pn in cands) or any(len(c) >= 6 and c in dn for c in cands)):
+            continue
+        seen.add(inf)
+        add(mk("driver", "Drivers", f"Remove driver package {inf}", f"{prov} · {r.get('dev') or 'driver'} · {r.get('ver') or ''}",
+               checked=False, inf=inf, warn="Hardware that uses this driver may stop working until it is reinstalled"))
+
+
+CTX_BASES = [r"*\shell", r"*\shellex\ContextMenuHandlers", r"AllFilesystemObjects\shell",
+             r"AllFilesystemObjects\shellex\ContextMenuHandlers", r"Directory\shell", r"Directory\shellex\ContextMenuHandlers",
+             r"Directory\Background\shell", r"Directory\Background\shellex\ContextMenuHandlers", r"Folder\shell",
+             r"Folder\shellex\ContextMenuHandlers", r"Drive\shell", r"Drive\shellex\ContextMenuHandlers",
+             r"DesktopBackground\Shell"]
+CTX_LOW = [b.lower() for b in CTX_BASES]
+
+
+def _clsid_server(guid):
+    for base in (r"SOFTWARE\Classes\CLSID", r"SOFTWARE\Classes\WOW6432Node\CLSID"):
+        for srv in ("InprocServer32", "LocalServer32"):
+            try:
+                with _ropen("HKLM", f"{base}\\{guid}\\{srv}") as k:
+                    return os.path.expandvars(str(wr.QueryValueEx(k, "")[0]))
+            except OSError:
+                pass
+    return ""
+
+
+def _p_context(anc, M, cands, add, ctx):
+    """Right-click menu entries (verbs and shell-extension handlers) that point into the program."""
+    for hive, root in (("HKCU", r"Software\Classes"), ("HKLM", r"SOFTWARE\Classes")):
+        for base in CTX_BASES:
+            path = f"{root}\\{base}"
+            try:
+                k = _ropen(hive, path)
+            except OSError:
+                continue
+            with k:
+                for sub in list(subkeys(k)):
+                    target = ""
+                    try:
+                        if "contextmenuhandlers" in base.lower():
+                            with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[64]) as hk:
+                                guid = str(wr.QueryValueEx(hk, "")[0]).strip()
+                            target = _clsid_server(guid) if guid.startswith("{") else ""
+                        else:
+                            with wr.OpenKey(k, sub + "\\command", 0, wr.KEY_READ | VIEWS[64]) as ck:
+                                target = os.path.expandvars(str(wr.QueryValueEx(ck, "")[0]))
+                            if not M(target):
+                                with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[64]) as vk:
+                                    target = os.path.expandvars(str(wr.QueryValueEx(vk, "Icon")[0]))
+                    except OSError:
+                        pass
+                    if target and M(target):
+                        what = base.split("\\")[0].replace("*", "All files")
+                        add(mk("ctxmenu", "Context menu", f"Remove right-click entry: {sub}", f"{what}  →  {target}",
+                               hive=hive, view=64, path=f"{path}\\{sub}"))
+
+
+def _fetch_fw():
+    return ps_json("$n=@{}; Get-NetFirewallRule | ForEach-Object { $n[$_.Name]=$_.DisplayName }; "
+                   "Get-NetFirewallApplicationFilter | Where-Object { $_.Program -and $_.Program -ne 'Any' } | ForEach-Object { "
+                   "[pscustomobject]@{ id=$_.InstanceID; p=$_.Program; d=$n[$_.InstanceID] } } | ConvertTo-Json -Compress", 90)
+
+
+def _p_firewall(anc, M, cands, add, ctx):
+    for r in ctx["fw"]():
+        prog = os.path.expandvars(str(r.get("p") or ""))
+        rid = str(r.get("id") or "")
+        if rid and M(prog):
+            add(mk("firewall", "Firewall rules", f"Remove firewall rule: {r.get('d') or rid}", prog, fw=rid))
+
+
+def _p_startup(anc, M, cands, add, ctx):
+    for idx, (hn, root, flag, scope) in enumerate(RUN_KEYS):
+        for rk in (RUN, RUN + "Once"):
+            try:
+                k = wr.OpenKey(root, rk, 0, wr.KEY_READ | flag)
+            except OSError:
+                continue
+            with k:
+                for n, v, _t in list(reg_values(k)):
+                    if M(v):
+                        add(mk("run", "Startup items", f"Remove startup entry {n}", str(v), run=idx, rk=rk, name=n))
+
+
+def lazy(fn):
+    """Run fn once (in whichever thread asks first) and share the result; failures give []."""
+    box, lock = {}, threading.Lock()
+
+    def get():
+        with lock:
+            if "v" not in box:
+                try:
+                    box["v"] = fn()
+                except Exception:
+                    box["v"] = []
+        return box["v"]
+    return get
+
+
+def _fetch_procs():
+    return ps_json("Get-CimInstance Win32_Process | Where-Object {$_.ExecutablePath} | "
+                   "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress", 45)
+
+
+def _fetch_tasks():
+    return ps_json("Get-ScheduledTask | ForEach-Object { $t=$_; [pscustomobject]@{ p=$t.TaskPath; n=$t.TaskName; "
+                   "a=(($t.Actions | ForEach-Object { ($_.Execute + ' ' + $_.Arguments) }) -join ' | ') } } | "
+                   "ConvertTo-Json -Compress", 60)
+
+
+def _fetch_lnks():
+    dirs = ",".join("'" + d.replace("'", "''") + "'" for d in _lnk_dirs())
+    if not dirs:
+        return []
+    return ps_json("$sh=New-Object -ComObject WScript.Shell; foreach($d in @(" + dirs + ")){ Get-ChildItem -LiteralPath $d "
+                   "-Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object { try{ [pscustomobject]@{p=$_.FullName; "
+                   "t=$sh.CreateShortcut($_.FullName).TargetPath} }catch{} } } | ConvertTo-Json -Compress", 90)
+
+
+def _p_tasks(anc, M, cands, add, ctx):
+    rows = ctx["tasks"]()
+    for r in rows:
+        a = os.path.expandvars(str(r.get("a") or ""))
+        full = str(r.get("p") or "\\") + str(r.get("n") or "")
+        if M(a) and not full.lower().startswith("\\microsoft\\"):
+            add(mk("task", "Scheduled tasks", f"Remove scheduled task {r.get('n')}", a, task=full))
+
+
+def _lnk_dirs():
+    ad, pd, up, od = env("APPDATA"), env("ProgramData"), env("USERPROFILE"), env("OneDrive")
+    ds = [os.path.join(ad, r"Microsoft\Windows\Start Menu"), os.path.join(pd, r"Microsoft\Windows\Start Menu"),
+          os.path.join(up, "Desktop"), os.path.join(env("PUBLIC"), "Desktop"),
+          os.path.join(ad, r"Microsoft\Internet Explorer\Quick Launch")]
+    if od:
+        ds.append(os.path.join(od, "Desktop"))
+    return [d for d in dict.fromkeys(ds) if os.path.isdir(d)]
+
+
+def _p_shortcuts(anc, M, cands, add, ctx):
+    for r in ctx["lnks"]():
+        p, t = str(r.get("p") or ""), str(r.get("t") or "")
+        if p and (M(t) or norm(os.path.splitext(os.path.basename(p))[0]) in cands):
+            add(mk("path", "Shortcuts", "Delete shortcut", p + (f"  →  {t}" if t else ""), path=p))
+
+
+def _p_files(anc, M, cands, add, ctx):
+    folder, exe = anc.get("folder", ""), anc.get("exe", "")
+    if exe and safe_file(exe):
+        add(mk("path", "Files & folders", "Delete the file", exe, path=exe, size=os.path.getsize(exe)))
+    if folder and safe_folder(folder):
+        sz = dir_size(folder, 6)
+        big = sz > 2 * 1024 ** 3
+        add(mk("path", "Files & folders", "Delete the program folder", folder, path=folder, size=sz, checked=not big,
+               warn="Large folder - make sure this is the right one" if big else ""))
+    par = anc.get("parent", "")
+    if par and safe_folder(par):
+        add(mk("path", "Files & folders", "Also delete the folder it sits in", par, path=par, size=dir_size(par, 6),
+               checked=False, warn="Everything else in this folder would be deleted too"))
+    la, ad, pd, up = env("LOCALAPPDATA"), env("APPDATA"), env("ProgramData"), env("USERPROFILE")
+    pub = norm(anc.get("publisher", ""))
+    pub = pub if len(pub) >= 4 else ""
+    def uniq(roots):
+        seen, out = set(), []
+        for r in roots:
+            k = os.path.normcase(r) if r else ""
+            if k and k not in seen:
+                seen.add(k)
+                out.append(r)
+        return out
+    plain = uniq([env("ProgramFiles"), env("ProgramFiles(x86)"), env("ProgramW6432"),
+                  env("CommonProgramFiles"), env("CommonProgramFiles(x86)")])
+    sm = r"Microsoft\Windows\Start Menu\Programs"
+    dataish = uniq([ad, la, pd, os.path.join(la, "Programs"), os.path.join(up, r"AppData\LocalLow"), env("TEMP"),
+                    os.path.join(ad, sm), os.path.join(pd, sm)])
+    ext = cands | {c + s for c in cands for s in ("updater", "autoupdater")}
+
+    def consider(path, name):
+        if (folder and _within(os.path.normcase(path), os.path.normcase(folder))) or not safe_folder(path):
+            return
+        contains_exe = bool(exe) and _within(os.path.normcase(exe), os.path.normcase(path))
+        sz = dir_size(path, 4)
+        big = sz > 2 * 1024 ** 3
+        add(mk("path", "Files & folders", "Leftover folder", path, path=path, size=sz,
+               checked=not (big or contains_exe),
+               warn="Contains the file you picked" if contains_exe else ("Large folder - check it" if big else "")))
+    for root, names in [(r, cands) for r in plain] + [(r, ext) for r in dataish]:
+        if not root or not os.path.isdir(root):
+            continue
+        try:
+            with os.scandir(root) as it:
+                for e in it:
+                    if not e.is_dir(follow_symlinks=False):
+                        continue
+                    n = norm(e.name)
+                    if n in names:
+                        consider(e.path, e.name)
+                    elif pub and n == pub:
+                        try:
+                            with os.scandir(e.path) as it2:
+                                for c in it2:
+                                    if c.is_dir(follow_symlinks=False) and norm(c.name) in names:
+                                        consider(c.path, c.name)
+                        except OSError:
+                            pass
+        except OSError:
+            continue
+
+
+def _regkey(add, hive, view, path, label="Registry key"):
+    add(mk("regkey", "Registry keys", label, f"{hive}\\{path}", hive=hive, view=view, path=path))
+
+
+def _p_registry(anc, M, cands, add, ctx):
+    pub = norm(anc.get("publisher", ""))
+    pub = pub if len(pub) >= 4 else ""
+    for hive, view, base in (("HKCU", 64, "Software"), ("HKLM", 64, "SOFTWARE"), ("HKLM", 32, "SOFTWARE")):
+        try:
+            k = _ropen(hive, base, view)
+        except OSError:
+            continue
+        with k:
+            for sub in list(subkeys(k)):
+                n = norm(sub)
+                if n in cands:
+                    _regkey(add, hive, view, f"{base}\\{sub}")
+                elif pub and n == pub:
+                    try:
+                        with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[view]) as pk:
+                            for s2 in subkeys(pk):
+                                if norm(s2) in cands:
+                                    _regkey(add, hive, view, f"{base}\\{sub}\\{s2}")
+                    except OSError:
+                        pass
+    exe_name = os.path.basename(anc.get("exe") or "").lower()
+    for hive, view, parent, cmdsub in (
+            ("HKCU", 64, r"Software\Classes\Applications", r"shell\open\command"),
+            ("HKLM", 64, r"SOFTWARE\Classes\Applications", r"shell\open\command"),
+            ("HKCU", 64, r"Software\Microsoft\Windows\CurrentVersion\App Paths", ""),
+            ("HKLM", 64, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths", ""),
+            ("HKLM", 32, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths", "")):
+        try:
+            k = _ropen(hive, parent, view)
+        except OSError:
+            continue
+        with k:
+            for sub in list(subkeys(k)):
+                hit = bool(exe_name) and sub.lower() == exe_name
+                if not hit:
+                    try:
+                        with _ropen(hive, f"{parent}\\{sub}" + (f"\\{cmdsub}" if cmdsub else ""), view) as s:
+                            hit = M(wr.QueryValueEx(s, "")[0])
+                    except OSError:
+                        pass
+                if hit:
+                    _regkey(add, hive, view, f"{parent}\\{sub}", "Application registration")
+    locs = list(VALUE_LOCS)
+    try:
+        with _ropen("HKLM", BAM_BASE) as bk:
+            for sid in list(subkeys(bk)):
+                locs.append(("HKLM", 64, f"{BAM_BASE}\\{sid}", "Background-activity record"))
+    except OSError:
+        pass
+    for hive, view, path, label in locs:
+        try:
+            k = _ropen(hive, path, view)
+        except OSError:
+            continue
+        with k:
+            for n, v, _t in list(reg_values(k)):
+                if M(n + " " + (v if isinstance(v, str) else "")):
+                    add(mk("regval", "Registry values", f"{label}: {os.path.basename(n) or n[:60]}",
+                           f"{hive}\\{path}  ›  {n}", hive=hive, view=view, path=path, name=n))
+
+
+PHASES = [("Installed programs", _p_entries), ("Running processes", _p_procs), ("Services and drivers", _p_services),
+          ("Driver packages", _p_drivers), ("Startup items", _p_startup), ("Scheduled tasks", _p_tasks),
+          ("Shortcuts", _p_shortcuts), ("Right-click menu", _p_context), ("Firewall rules", _p_firewall),
+          ("Files & folders", _p_files), ("Registry", _p_registry)]
+
+
+def adv_scan_job(job, anchors, notes):
+    items, seen = [], set()
+    ctx = {"procs": lazy(_fetch_procs), "tasks": lazy(_fetch_tasks), "lnks": lazy(_fetch_lnks),
+           "drivers": lazy(_fetch_drivers), "fw": lazy(_fetch_fw)}
+    for k in ("procs", "tasks", "lnks", "drivers", "fw"):  # the three PowerShell queries run side by side while the rest scans
+        threading.Thread(target=ctx[k], daemon=True).start()
+    ctx["apps"] = read_apps()
+
+    def add(it):
+        key = json.dumps([it["kind"], str(it.get("path", "")).lower(), it.get("hive"), it.get("view"), it.get("name"),
+                          it.get("pid"), it.get("svc"), it.get("task"), it.get("app"), it.get("run"), it.get("inf"), it.get("fw")], default=str)
+        if key not in seen:
+            seen.add(key)
+            items.append(it)
+    total, n = max(1, len(anchors) * len(PHASES)), 0
+    for anc in anchors:
+        M, cands = make_matcher(anc), anchor_cands(anc)
+        for title, fn in PHASES:
+            JOBS[job] = dict(state="running", phase=title, step=n, total=total, found=len(items))
+            n += 1
+            try:
+                fn(anc, M, cands, add, ctx)
+            except Exception:
+                pass
+    items.sort(key=lambda i: (GROUPS.index(i["group"]), i["label"].lower()))
+    for i, it in enumerate(items):
+        it["id"] = str(i)
+    pid = uuid.uuid4().hex[:12]
+    ADV[pid] = dict(items={i["id"]: i for i in items}, name=", ".join(a["name"] for a in anchors)[:120])
+    for old in list(ADV)[:-8]:
+        ADV.pop(old, None)
+    keep = ("id", "kind", "group", "label", "detail", "checked", "size", "warn")
+    JOBS[job] = dict(state="done", plan=pid, name=ADV[pid]["name"], notes=notes,
+                     items=[{k: v for k, v in i.items() if k in keep} for i in items])
+
+
+def anchor_from_app(a):
+    folder = os.path.normpath(a["loc"]) if a.get("loc") else ""
+    if not folder:  # no InstallLocation: use the folder the uninstaller lives in, if it is a dedicated one
+        ue = exe_from_cmd(a.get("uninstall", ""))
+        if ue and os.path.isabs(ue) and not re.search(r"package cache|installer|windows", ue, re.I):
+            folder = os.path.dirname(ue)
+    return dict(name=a["name"], publisher=a.get("publisher", ""), folder=folder if folder and safe_folder(folder) else
+                (folder if folder and not os.path.exists(folder) and len(folder) > 6 else ""), exe="")
+
+
+def adv_prepare(b):
+    mode, notes = b.get("mode"), []
+    if mode == "apps":
+        anchors = [anchor_from_app(APPS[i]) for i in b.get("ids", []) if i in APPS and not APPS[i].get("store") and not APPS[i].get("driver")]
+        return anchors, notes, None
+    name = str(b.get("name", "")).strip()
+    path = os.path.expandvars(str(b.get("path", "")).strip().strip('"'))
+    if mode == "file":
+        if not path or not os.path.isfile(path):
+            return None, None, "Choose an existing file first."
+        n = os.path.normcase(os.path.normpath(path))
+        if any(_within(n, s) for s in self_paths()):
+            return None, None, "That's Purge itself - it can't remove itself."
+        if not safe_file(path):
+            return None, None, "That file belongs to Windows and is protected."
+        stem = os.path.splitext(os.path.basename(path))[0]
+        anc = dict(name=name or clean_stem(stem) or stem, publisher="", folder="", exe=os.path.normpath(path), stem=stem)
+        parent = os.path.dirname(path)
+        if safe_folder(parent):
+            anc["parent"] = parent
+        else:
+            notes.append("This file sits in a personal or system folder, so only the file itself and what it left "
+                         "behind will be removed - never the folder.")
+        return [anc], notes, None
+    if mode == "folder":
+        if not path or not os.path.isdir(path):
+            return None, None, "Choose an existing folder first."
+        if not safe_folder(path):
+            return None, None, ("That's a personal or system folder (Downloads, Documents, Program Files...) or it "
+                                "contains Purge. Pick the program's own folder, or use 'One file'.")
+        return [dict(name=name or os.path.basename(os.path.normpath(path)), publisher="", folder=os.path.normpath(path), exe="")], notes, None
+    return None, None, "Unknown mode."
+
+
+def api_adv_scan(q, b):
+    anchors, notes, err = adv_prepare(b)
+    if err:
+        return dict(error=err)
+    if not anchors:
+        return dict(error="Nothing to scan for these.")
+    return dict(job=new_job(adv_scan_job, anchors, notes))
+
+
+# ----- applying -----
+def reg_key_ok(it):
+    if it.get("hive") not in HIVES or it.get("view") not in VIEWS:
+        return False
+    segs = str(it.get("path", "")).split("\\")
+    if len(segs) < 2 or segs[0].lower() != "software":
+        return False
+    last = norm(segs[-1])
+    if "\\".join(segs[:-1]).lower() in KEY_PARENTS:
+        return len(last) >= 3
+    return segs[1].lower() not in BLOCK_REG and len(last) >= 4 and last not in GENERIC
+
+
+def ctx_ok(path):
+    """Only a single verb / handler key directly under a known right-click location may be deleted."""
+    low = str(path).replace("/", "\\").lower()
+    pre = "software\\classes\\"
+    if not low.startswith(pre):
+        return False
+    rest = low[len(pre):]
+    return any(rest.startswith(b + "\\") and rest[len(b) + 1:] and "\\" not in rest[len(b) + 1:] for b in CTX_LOW)
+
+
+def apply_item(it):
+    import stat
+    k = it["kind"]
+    if k == "process":
+        cur = proc_path(it["pid"])
+        if cur is None:
+            return True, "already closed"
+        if os.path.normcase(os.path.normpath(cur)) != os.path.normcase(os.path.normpath(it["exe"])):
+            return False, "process changed"
+        r = subprocess.run(["taskkill", "/F", "/T", "/PID", str(it["pid"])], capture_output=True, creationflags=CNW)
+        time.sleep(0.4)
+        return r.returncode == 0, ""
+    if k == "service":
+        if not re.match(r"^[\w.\-$@ ]{1,80}$", it["svc"]):
+            return False, "bad name"
+        subprocess.run(["sc", "stop", it["svc"]], capture_output=True, creationflags=CNW)
+        r = subprocess.run(["sc", "delete", it["svc"]], capture_output=True, creationflags=CNW)
+        return r.returncode in (0, 1060), ""
+    if k == "driver":
+        if not re.match(r"^oem\d{1,5}\.inf$", str(it.get("inf", "")), re.I):
+            return False, "bad name"
+        r = subprocess.run(["pnputil", "/delete-driver", it["inf"], "/uninstall", "/force"], capture_output=True, creationflags=CNW)
+        return r.returncode in (0, 3010), "restart needed to finish" if r.returncode == 3010 else ""
+    if k == "firewall":
+        rid = str(it.get("fw", ""))
+        if not rid or len(rid) > 300 or re.search(r"[\r\n\x00]", rid):
+            return False, "bad name"
+        r = subprocess.run(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                            "Remove-NetFirewallRule -Name $env:PURGE_FW -ErrorAction Stop"],
+                           capture_output=True, creationflags=CNW, env=dict(os.environ, PURGE_FW=rid))
+        return r.returncode == 0, ""
+    if k == "ctxmenu":
+        if it.get("hive") not in HIVES or not ctx_ok(it.get("path", "")):
+            return False, "protected"
+        try:
+            reg_delete_tree(HIVES[it["hive"]], it["path"], VIEWS[64])
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            return False, str(e)
+        return True, ""
+    if k == "task":
+        if not it["task"].startswith("\\") or "\n" in it["task"]:
+            return False, "bad name"
+        r = subprocess.run(["schtasks", "/delete", "/tn", it["task"], "/f"], capture_output=True, creationflags=CNW)
+        return r.returncode == 0, ""
+    if k == "run":
+        if it["rk"] not in (RUN, RUN + "Once") or not (0 <= int(it["run"]) < len(RUN_KEYS)):
+            return False, ""
+        hn, root, flag, _s = RUN_KEYS[int(it["run"])]
+        try:
+            with wr.OpenKey(root, it["rk"], 0, wr.KEY_SET_VALUE | flag) as kk:
+                wr.DeleteValue(kk, it["name"])
+            try:
+                with wr.OpenKey(root, APPROVED, 0, wr.KEY_SET_VALUE | flag) as k2:
+                    wr.DeleteValue(k2, it["name"])
+            except OSError:
+                pass
+            return True, ""
+        except OSError as e:
+            return False, str(e)
+    if k == "entry":
+        a = APPS.get(it["app"])
+        if not a or a.get("store"):
+            return True, ""
+        try:
+            wr.DeleteKeyEx(a["root"], f'{a["path"]}\\{a["sub"]}', a["flag"], 0)
+        except OSError:
+            return not key_exists(a), ""
+        return True, ""
+    if k == "path":
+        p = os.path.normpath(it["path"])
+        if os.path.isfile(p):
+            if not safe_file(p):
+                return False, "protected"
+            try:
+                os.remove(p)
+            except OSError:
+                try:
+                    os.chmod(p, stat.S_IWRITE)
+                    os.remove(p)
+                except OSError:
+                    return (True, "will be removed after a restart") if _k32.MoveFileExW(p, None, 4) else (False, "in use")
+            return True, ""
+        if os.path.isdir(p):
+            if not safe_folder(p):
+                return False, "protected folder"
+            ok = force_rmtree(p)
+            return ok, "" if ok else "some files are in use"
+        return True, "already gone"
+    if k == "regkey":
+        if not reg_key_ok(it):
+            return False, "protected"
+        try:
+            reg_delete_tree(HIVES[it["hive"]], it["path"], VIEWS[it["view"]])
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            return False, str(e)
+        return True, ""
+    if k == "regval":
+        kl = it["path"].lower()
+        if it.get("hive") not in HIVES or it.get("view") not in VIEWS or not (kl in VALUE_KEYS or kl.startswith(BAM_BASE.lower() + "\\")):
+            return False, "protected"
+        try:
+            with _ropen(it["hive"], it["path"], it["view"], write=True) as kk:
+                wr.DeleteValue(kk, it["name"])
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            return False, str(e)
+        return True, ""
+    return False, "unknown item"
+
+
+def adv_apply_job(job, pid, ids):
+    plan = ADV.get(pid)
+    if not plan:
+        JOBS[job] = dict(state="done", error="That scan expired - run it again.")
+        return
+    todo = sorted((plan["items"][i] for i in ids if i in plan["items"]), key=lambda x: ORDER.get(x["kind"], 9))
+    ok = bad = freed = 0
+    log = []
+    for n, it in enumerate(todo):
+        JOBS[job] = dict(state="running", step=n, total=len(todo), label=it["label"], log=log)
+        try:
+            good, note = apply_item(it)
+        except Exception as e:
+            good, note = False, f"{type(e).__name__}"
+        ok += good
+        bad += not good
+        if good and it["kind"] == "path":
+            freed += it.get("size", 0) or 0
+        log.append(dict(label=it["label"], detail=it["detail"], ok=good, note=note))
+    add_history(dict(type="clean", name=plan["name"] or "Advanced scan", ok=bad == 0, count=ok, size=freed))
+    JOBS[job] = dict(state="done", ok=ok, failed=bad, freed=freed, log=log)
+
+
+def api_adv_apply(q, b):
+    plan = b.get("plan", "")
+    if plan not in ADV:
+        return dict(error="That scan expired - run it again.")
+    return dict(job=new_job(adv_apply_job, plan, [str(i) for i in b.get("ids", [])]))
+
+
+# ---------------- windows updates ----------------
+def api_updates(q, b):
+    rows = ps_json("Get-HotFix | ForEach-Object { [pscustomobject]@{ id=$_.HotFixID; type=$_.Description; by=$_.InstalledBy; "
+                   "on=$(if($_.InstalledOn){$_.InstalledOn.ToString('yyyy-MM-dd')}else{''}) } } | ConvertTo-Json -Compress", 90)
+    items = []
+    for r in rows:
+        kb = re.sub(r"\D", "", str(r.get("id") or ""))
+        if kb:
+            items.append(dict(id=str(r.get("id")), kb=kb, type=r.get("type") or "Update", by=r.get("by") or "",
+                              on=r.get("on") or ""))
+    items.sort(key=lambda x: x["on"], reverse=True)
+    ver = ""
+    try:
+        with wr.OpenKey(wr.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", 0, wr.KEY_READ | wr.KEY_WOW64_64KEY) as k:
+            def g(n):
+                return wr.QueryValueEx(k, n)[0]
+            build = str(g("CurrentBuild"))
+            try:
+                ubr = str(g("UBR"))
+            except OSError:
+                ubr = "0"
+            try:
+                disp = str(g("DisplayVersion"))
+            except OSError:
+                disp = ""
+            name = "Windows 11" if int(build) >= 22000 else "Windows 10"
+            ver = f"{name} {disp} · build {build}.{ubr}".replace("  ", " ")
+    except Exception:
+        pass
+    return dict(items=items, version=ver, admin=is_admin())
+
+
+WUSA_MSG = {0: "Removed", 3010: "Removed — restart needed to finish", 2359302: "Not installed (already removed)",
+            5: "Access denied — restart Purge as administrator", 2359303: "Windows says this update can't be removed",
+            87: "Windows rejected the request"}
+
+
+def updates_remove_job(job, kbs):
+    results = []
+    for n, kb in enumerate(kbs):
+        JOBS[job] = dict(state="running", step=n, total=len(kbs), label=f"KB{kb}", results=results)
+        try:
+            r = subprocess.run(["wusa.exe", "/uninstall", f"/kb:{kb}", "/quiet", "/norestart"], capture_output=True, creationflags=CNW, timeout=1800)
+            code = r.returncode & 0xFFFFFFFF
+        except Exception as e:
+            code = -1
+        good = code in (0, 3010)
+        results.append(dict(kb=f"KB{kb}", ok=good, msg=WUSA_MSG.get(code, f"Windows returned code {code}"), reboot=code == 3010))
+        add_history(dict(type="update", name=f"KB{kb}", ok=good, size=0))
+    JOBS[job] = dict(state="done", results=results)
+
+
+def api_updates_remove(q, b):
+    kbs = [re.sub(r"\D", "", str(x)) for x in b.get("kbs", [])]
+    kbs = [k for k in kbs if 5 <= len(k) <= 8]
+    return dict(job=new_job(updates_remove_job, kbs))
+
+
+def api_updates_open(q, b):
+    kb = re.sub(r"\D", "", str(b.get("kb", "")))
+    if 5 <= len(kb) <= 8:
+        open_url(f"https://support.microsoft.com/help/{kb}")
+    return dict(ok=True)
+
+
+# ---------------- API ----------------
+def api_apps(q, b):
+    return dict(apps=[public(a) for a in read_apps()], admin=is_admin())
+
+
+def api_size(q, b):
+    a = APPS.get(q.get("id", [""])[0])
+    if not a:
+        return dict(size=0)
+    if not a.get("sizedone"):
+        if not a["size"] and a["loc"] and os.path.isdir(a["loc"]):
+            a["size"] = dir_size(a["loc"])
+        a["sizedone"] = True
+    return dict(size=a["size"])
+
+
+def api_uninstall(q, b):
+    a = APPS.get(b.get("id", ""))
+    if not a:
+        return dict(error="That program is no longer in the list. Refresh and try again.")
+    job = uuid.uuid4().hex
+    JOBS[job] = dict(state="running")
+    _prune_jobs()
+    threading.Thread(target=run_uninstall, args=(job, a, bool(b.get("quiet"))), daemon=True).start()
+    return dict(job=job)
+
+
+def api_job(q, b):
+    return JOBS.get(q.get("id", [""])[0], dict(state="done", removed=False))
+
+
+def api_restore(q, b):
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            "Checkpoint-Computer -Description 'Purge - before uninstall' "
+                            "-RestorePointType APPLICATION_UNINSTALL -ErrorAction Stop"],
+                           capture_output=True, text=True, timeout=120, creationflags=CNW)
+        ok = r.returncode == 0
+    except Exception:
+        ok = False
+    return dict(ok=ok, msg="Restore point created" if ok else
+                "Restore point skipped (needs admin + System Protection enabled)")
+
+
+def api_remove_entry(q, b):
+    a = APPS.get(b.get("id", ""))
+    if not a:
+        return dict(ok=False, msg="That program is no longer in the list. Refresh and try again.")
+    if a.get("store") or a.get("driver"):
+        return dict(ok=False, msg="This item has no registry entry")
+    try:
+        wr.DeleteKeyEx(a["root"], f'{a["path"]}\\{a["sub"]}', a["flag"], 0)
+        add_history(dict(type="entry", name=a["name"], version=a["version"], ok=True, size=0))
+        return dict(ok=True)
+    except OSError as e:
+        return dict(ok=False, msg=str(e))
+
+
+def api_open(q, b):
+    a, what = APPS.get(b.get("id", "")), b.get("what", "")
+    if not a:
+        return dict(ok=False)
+    if (a.get("store") or a.get("driver")) and what == "regedit":
+        return dict(ok=False)
+    if what == "folder" and a["loc"] and os.path.isdir(a["loc"]):
+        os.startfile(a["loc"])
+    elif what == "site" and a["url"].startswith("http"):
+        webbrowser.open(a["url"])
+    elif what == "regedit":
+        k = wr.CreateKey(wr.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit")
+        wr.SetValueEx(k, "LastKey", 0, wr.REG_SZ, "Computer\\" + reg_path(a))
+        wr.CloseKey(k)
+        ctypes.windll.shell32.ShellExecuteW(None, "open", "regedit.exe", None, None, 1)
+    return dict(ok=True)
+
+
+APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+
+
+def _startup_enabled(root, flag, name):
+    try:
+        with wr.OpenKey(root, APPROVED, 0, wr.KEY_READ | flag) as k:
+            v = wr.QueryValueEx(k, name)[0]
+            return not (len(v) and v[0] == 3)
+    except OSError:
+        return True  # no approval entry at all = enabled (default Windows behaviour)
+
+
+def api_startup(q, b):
+    out = []
+    for idx, (hn, root, flag, scope) in enumerate(RUN_KEYS):
+        try:
+            with wr.OpenKey(root, RUN, 0, wr.KEY_READ | flag) as k:
+                i = 0
+                while True:
+                    try:
+                        n, v, _ = wr.EnumValue(k, i)
+                    except OSError:
+                        break
+                    i += 1
+                    out.append(dict(id=f"{idx}|{n}", name=n, cmd=str(v), scope=scope,
+                                    enabled=_startup_enabled(root, flag, n)))
+        except OSError:
+            continue
+    return dict(items=out)
+
+
+def _startup_key(b):
+    """Parse a startup id like '0|MyApp' into (root, flag) or None if it is malformed."""
+    try:
+        idx, _name = str(b.get("id", "")).split("|", 1)
+        idx = int(idx)
+        if not 0 <= idx < len(RUN_KEYS):
+            return None
+        return RUN_KEYS[idx][1:3]
+    except (ValueError, IndexError):
+        return None
+
+
+def api_startup_toggle(q, b):
+    rk = _startup_key(b)
+    if rk is None:
+        return dict(ok=False, msg="That startup entry is no longer valid. Refresh and try again.")
+    root, flag = rk
+    name = str(b.get("id", "")).split("|", 1)[1]
+    enable = bool(b.get("enable"))
+    try:
+        k = wr.CreateKeyEx(root, APPROVED, 0, wr.KEY_SET_VALUE | flag)
+        data = bytes([2 if enable else 3]) + bytes(11)
+        wr.SetValueEx(k, name, 0, wr.REG_BINARY, data)
+        wr.CloseKey(k)
+        return dict(ok=True)
+    except OSError as e:
+        return dict(ok=False, msg=str(e))
+
+
+def api_startup_del(q, b):
+    rk = _startup_key(b)
+    if rk is None:
+        return dict(ok=False, msg="That startup entry is no longer valid. Refresh and try again.")
+    root, flag = rk
+    name = str(b.get("id", "")).split("|", 1)[1]
+    try:
+        with wr.OpenKey(root, RUN, 0, wr.KEY_SET_VALUE | flag) as k:
+            wr.DeleteValue(k, name)
+        try:
+            with wr.OpenKey(root, APPROVED, 0, wr.KEY_SET_VALUE | flag) as k2:
+                wr.DeleteValue(k2, name)
+        except OSError:
+            pass
+        return dict(ok=True)
+    except OSError as e:
+        return dict(ok=False, msg=str(e))
+
+
+def api_settings(q, b):
+    s = settings()
+    if b:
+        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact"):
+            if k in b:
+                s[k] = bool(b[k])
+        if b.get("theme") in THEMES:
+            s["theme"] = b["theme"]
+        if b.get("accent") in ("crimson", "violet", "blue", "emerald", "amber"):
+            s["accent"] = b["accent"]
+        save_json("settings.json", s)
+    return s
+
+
+def api_history(q, b):
+    return dict(items=load_json("history.json", []))
+
+
+def api_history_clear(q, b):
+    save_json("history.json", [])
+    return dict(ok=True)
+
+
+def api_ping(q, b):
+    global LAST_PING, SEEN
+    LAST_PING, SEEN = time.time(), True
+    return dict(ok=True)
+
+
+def api_bye(q, b):
+    global BYE_AT
+    BYE_AT = time.time()
+    return dict(ok=True)
+
+
+def api_quit(q, b):
+    threading.Timer(0.4, lambda: os._exit(0)).start()
+    return dict(ok=True)
+
+
+def api_relaunch_admin(q, b):
+    global MUTEX
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    sh = ctypes.windll.shell32
+    sh.ShellExecuteW.restype = ctypes.c_void_p
+    frozen = getattr(sys, "frozen", False)
+    args = "--elevated" if frozen else f'"{os.path.abspath(sys.argv[0])}" --elevated'
+    if MUTEX:
+        k32.CloseHandle(MUTEX)  # free the single-instance lock so the elevated copy can start
+        MUTEX = None
+    rc = sh.ShellExecuteW(None, "runas", sys.executable, args, None, 1)
+    if (rc or 0) > 32:
+        threading.Timer(0.35, lambda: os._exit(0)).start()
+        return dict(ok=True)
+    MUTEX = k32.CreateMutexW(None, False, "PurgeUninstallerSingleton")  # cancelled - keep running
+    return dict(ok=False, msg="Elevation was cancelled")
+
+
+ROUTES = {"/api/apps": api_apps, "/api/size": api_size, "/api/uninstall": api_uninstall, "/api/job": api_job,
+          "/api/restore": api_restore,
+          "/api/remove_entry": api_remove_entry, "/api/open": api_open, "/api/startup": api_startup,
+          "/api/startup_del": api_startup_del, "/api/startup_toggle": api_startup_toggle,
+          "/api/settings": api_settings, "/api/history": api_history,
+          "/api/history_clear": api_history_clear, "/api/ping": api_ping,
+          "/api/relaunch_admin": api_relaunch_admin, "/api/bye": api_bye, "/api/quit": api_quit,
+          "/api/pick": api_pick, "/api/adv/scan": api_adv_scan, "/api/adv/apply": api_adv_apply,
+          "/api/reg/areas": api_reg_areas, "/api/reg/scan": api_reg_scan, "/api/reg/clean": api_reg_clean,
+          "/api/reg/backups": api_reg_backups, "/api/reg/restore": api_reg_restore,
+          "/api/reg/backup_delete": api_reg_backup_delete, "/api/reg/ignore": api_reg_ignore,
+          "/api/reg/ignored": api_reg_ignored, "/api/updates": api_updates,
+          "/api/updates/remove": api_updates_remove, "/api/updates/open": api_updates_open,
+          "/api/store": api_store, "/api/drivers": api_drivers, "/api/job_cancel": api_job_cancel, "/api/mode": api_mode, "/api/open_browser": api_open_browser,
+          "/api/save_csv": api_save_csv}
+STATIC = {"/logo.png": ("logo.png", "image/png"), "/favicon.png": ("logo.png", "image/png")}
+
+
+_STATIC_CACHE = {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # keep-alive: the page makes dozens of small requests (icons, polling)
+    timeout = 120
+    wbufsize = -1                  # send headers + body together...
+    disable_nagle_algorithm = True  # ...and never wait for a delayed ACK (was ~40 ms per request)
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body, ctype="application/json"):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_any(self, method):
+        raw = b""
+        if method == "POST":  # always consume the body so the connection can be reused
+            try:
+                n = int(self.headers.get("Content-Length", 0) or 0)
+            except ValueError:
+                n = 0
+            raw = self.rfile.read(n) if n else b""
+        if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
+            return self.send(403, "forbidden", "text/plain")
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        if method == "GET" and u.path == "/":
+            if q.get("t", [""])[0] != TOKEN:
+                return self.send(403, "forbidden", "text/plain")
+            with open(os.path.join(UI_DIR, "index.html"), "r", encoding="utf-8") as f:
+                st = settings()  # theme is injected so the page never flashes the wrong colours
+                page = (f.read().replace("__TOKEN__", TOKEN)
+                        .replace("__THEME__", st.get("theme") if st.get("theme") in THEMES and st.get("theme") != "system" else "midnight")
+                        .replace("__ACCENT__", st.get("accent", "crimson"))
+                        .replace("__MOTION__", "on" if st.get("motion", True) else "off"))
+                return self.send(200, page, "text/html; charset=utf-8")
+        if method == "GET" and u.path in STATIC:
+            fn, ct = STATIC[u.path]
+            if fn not in _STATIC_CACHE:
+                try:
+                    with open(os.path.join(UI_DIR, fn), "rb") as f:
+                        _STATIC_CACHE[fn] = f.read()
+                except OSError:
+                    return self.send(404, "not found", "text/plain")
+            return self.send(200, _STATIC_CACHE[fn], ct)
+        if method == "GET" and u.path in ("/api/icon", "/api/fileicon"):
+            if q.get("t", [""])[0] != TOKEN:
+                return self.send(403, "forbidden", "text/plain")
+            try:
+                png = (get_icon_png(q.get("id", [""])[0]) if u.path == "/api/icon"
+                       else get_file_icon_png(q.get("p", [""])[0]))
+            except Exception:
+                png = None
+            if not png:
+                return self.send(404, "no icon", "text/plain")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "public, max-age=604800")
+            self.end_headers()
+            return self.wfile.write(png)
+        fn = ROUTES.get(u.path)
+        token = self.headers.get("X-Token") or q.get("t", [""])[0]
+        if not fn or token != TOKEN:
+            return self.send(404 if not fn else 403, "denied", "text/plain")
+        body = None
+        if method == "POST":
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                body = {}
+        try:
+            self.send(200, fn(q, body))
+        except Exception as e:
+            self.send(500, f"{type(e).__name__}: {e}", "text/plain")
+
+    def do_GET(self):
+        self.handle_any("GET")
+
+    def do_POST(self):
+        self.handle_any("POST")
+
+
+# ---------------- launcher (opens your default browser) ----------------
+def open_url(url):
+    try:
+        if webbrowser.open(url):
+            return
+    except Exception:
+        pass
+    try:
+        os.startfile(url)
+    except Exception:
+        pass
+
+
+def port_alive(port):
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.6):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+PORT = 0
+NATIVE = False
+
+
+def prefetch():
+    """Warm everything the window will ask for first, while the window itself is still opening."""
+    try:
+        read_apps()
+    except Exception:
+        pass
+    STORE_L.get()
+    DRV_L.get()
+
+    def warm(apps):
+        for a in apps:
+            try:
+                get_icon_png(a["id"])
+            except Exception:
+                pass
+            time.sleep(0.003)  # stay out of the way of the window
+    warm([a for a in list(APPS.values()) if not a.get("store") and not a.get("driver")])
+    for _ in range(40):  # Store apps and drivers arrive a little later
+        if STORE_L.t and DRV_L.t:
+            break
+        time.sleep(0.5)
+    warm([a for a in list(APPS.values()) if a.get("store") or a.get("driver")])
+
+
+def elevate_now():
+    """Re-launch this program with administrator rights (one UAC prompt). True if the new copy was started."""
+    sh = ctypes.windll.shell32
+    sh.ShellExecuteW.restype = ctypes.c_void_p
+    args = "--elevated" if getattr(sys, "frozen", False) else f'"{os.path.abspath(sys.argv[0])}" --elevated'
+    return (sh.ShellExecuteW(None, "runas", sys.executable, args, None, 1) or 0) > 32
+
+
+
+def run_native(url):
+    """Show Purge in its own app window (needs `pip install pywebview` + the WebView2 runtime). Blocks until closed."""
+    global NATIVE
+    try:
+        import webview
+    except Exception:
+        return False
+    try:
+        NATIVE = True
+        webview.create_window("Purge", url, width=1280, height=820, min_size=(980, 620), background_color="#060607")
+        webview.start(gui="edgechromium")
+        return True
+    except Exception:
+        NATIVE = False
+        return False
+
+
+def main():
+    global MUTEX, PORT
+    if (settings().get("always_admin") and not is_admin() and "--elevated" not in sys.argv
+            and "--no-elevate" not in sys.argv and elevate_now()):
+        return  # the elevated copy takes over (if the prompt is cancelled we carry on without admin)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+    def grab():
+        h = k32.CreateMutexW(None, False, "PurgeUninstallerSingleton")
+        return h, ctypes.get_last_error() == 183
+
+    MUTEX, exists = grab()
+    if exists and "--elevated" in sys.argv:  # the old copy is shutting down, wait for it
+        for _ in range(200):
+            k32.CloseHandle(MUTEX)
+            time.sleep(0.05)
+            MUTEX, exists = grab()
+            if not exists:
+                break
+    if exists:  # already running: bring its window forward (or reopen its browser tab)
+        if focus_existing():
+            return
+        s = load_json("session.json", {})
+        if s.get("port") and port_alive(s["port"]):
+            open_url(f"http://127.0.0.1:{s['port']}/?t={s['token']}")
+            return
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    PORT = srv.server_address[1]
+    save_json("session.json", dict(port=PORT, token=TOKEN))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=prefetch, daemon=True).start()
+    url = f"http://127.0.0.1:{PORT}/?t={TOKEN}"
+
+    def leave():
+        try:
+            os.remove(os.path.join(DATA, "session.json"))
+        except OSError:
+            pass
+        os._exit(0)
+
+    if "--browser" not in sys.argv and run_native(url):  # real app window; closing it quits Purge
+        leave()
+    open_url(url)  # fallback: default browser tab
+    while True:  # stay alive while a tab is open; leave when it closes or the user hits Quit
+        time.sleep(1)
+        now = time.time()
+        if not SEEN and now - START > 120:
+            break
+        if BYE_AT and LAST_PING < BYE_AT and now - BYE_AT > 12:
+            break
+    leave()
+
+
+if __name__ == "__main__":
+    main()
