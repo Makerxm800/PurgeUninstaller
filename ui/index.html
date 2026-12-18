@@ -91,7 +91,7 @@ h2{font-size:24px;font-weight:800;letter-spacing:-.02em}
 .acts{display:grid;gap:8px}.acts .btn{justify-content:center}
 .x{position:absolute;top:18px;right:18px;padding:8px;border-radius:10px;color:var(--mut)}.x:hover{background:var(--card2);color:var(--text)}
 .ov{position:fixed;inset:0;background:var(--ov);backdrop-filter:blur(6px);display:grid;place-items:center;z-index:50;animation:in .18s}
-.dlg{width:min(600px,92vw);max-height:84vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--bd2);border-radius:22px;padding:26px;box-shadow:0 30px 100px var(--shade)}
+.dlg{width:min(600px,92vw);max-height:92vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--bd2);border-radius:22px;padding:26px;box-shadow:0 30px 100px var(--shade)}
 .dlg h2{margin-bottom:6px}.dlg .body{overflow:auto;margin:14px 0;color:var(--mut);line-height:1.5;user-select:text}.dlg .ac{display:flex;gap:10px;justify-content:flex-end}
 .pi{display:flex;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line);color:var(--text)}.pi:first-child{border:0}
 .pi small{display:block;color:var(--mut);margin-top:2px}.pi .dot{width:12px;height:12px;border-radius:50%;background:var(--dot);flex:none}
@@ -303,11 +303,16 @@ nav button::before{display:none}
 .spin{width:26px;height:26px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--a1);animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:860px){.fgrid{grid-template-columns:1fr}.fph{grid-template-columns:1fr}}
+.brand{display:flex;align-items:center;gap:12px;padding:2px 8px 18px}.brand img{width:42px;height:42px;border-radius:11px}.brand b{font-size:19px;letter-spacing:-.02em;display:block}.brand small{color:var(--mut);font-size:11.5px;font-weight:600}
+.demobanner{display:none;margin:0 0 18px;padding:11px 16px;border-radius:12px;background:color-mix(in srgb,var(--warn) 14%,transparent);border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);color:var(--text);font-size:13px;font-weight:600}
+.wizsteps{display:flex;flex-wrap:nowrap;align-items:center;margin:2px 0 16px;overflow:hidden}.wizsteps .step{font-size:11.5px;font-weight:700;gap:6px;white-space:nowrap}.wizsteps .step i{width:22px;height:22px;font-size:11px}.wizsteps .step+.step::before{width:14px;margin:0 6px}
+.ulog{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--card2);border:1px solid var(--line);font-size:12.5px;color:var(--mut);line-height:1.65;display:none;white-space:pre-line}
 </style>
 </head>
 <body>
 <div class="app">
   <aside>
+    <div class="brand"><img src="/logo.png" alt="Purge logo"><div><b>Purge</b><small id="verLbl">Software uninstaller</small></div></div>
     <nav>
       <button data-page="dash" title="Alt+1" class="on"><span data-i="grid"></span><span>Dashboard</span></button>
       <button data-page="programs" title="Alt+2"><span data-i="list"></span><span>Programs</span><i id="cnt">0</i></button>
@@ -316,6 +321,8 @@ nav button::before{display:none}
       <div class="nl">Tools</div>
       <button data-page="force" title="Alt+5"><span data-i="ban"></span><span>Force Uninstall</span></button>
       <button data-page="registry" title="Alt+6"><span data-i="key"></span><span>Registry Cleaner</span></button>
+      <button data-page="junk"><span data-i="trash"></span><span>Junk Cleaner</span></button>
+      <button data-page="services"><span data-i="sliders"></span><span>Services</span></button>
       <button data-page="updates" title="Alt+7"><span data-i="down"></span><span>Windows Updates</span></button>
     </nav>
     <div class="sp"></div>
@@ -326,6 +333,7 @@ nav button::before{display:none}
   </aside>
 
   <main>
+    <div class="demobanner" id="demoBanner">Demo mode — sample programs only. Nothing will be uninstalled or deleted.</div>
     <section class="page on" id="p-dash">
       <h1>Remove it.<br><em>Leave nothing.</em></h1>
       <p class="sub">Uninstall programs the clean way, then sweep away the leftover folders, shortcuts and registry keys they leave behind.</p>
@@ -399,6 +407,21 @@ nav button::before{display:none}
       <div id="rcOut"></div>
     </section>
 
+    <section class="page" id="p-junk">
+      <h2>Junk Cleaner</h2>
+      <p class="sub">Temporary files, broken shortcuts and empty folders. Scanning never deletes anything — you review the list and tick what goes. Today's temp files are always kept.</p>
+      <div class="row3"><button class="btn pri" id="junkScan">Scan for junk</button><span id="junkStat" style="color:var(--mut)"></span></div>
+      <div id="junkOut" style="margin-top:16px"></div>
+    </section>
+
+    <section class="page" id="p-services">
+      <div class="phead"><h2>Services</h2><span class="sub2" id="svcCount"></span></div>
+      <p class="sub">Windows background services. Services Windows itself needs are marked Protected and can't be stopped or deleted. Changing services needs administrator rights.</p>
+      <div class="tools2"><label class="search grow"><span data-i="search"></span><input id="svcQ" placeholder="Search services"></label>
+      <button class="btn ibtn" id="svcRefresh" title="Refresh"><span data-i="refresh"></span></button></div>
+      <div class="list" id="svcList"><div class="empty">Loading services…</div></div>
+    </section>
+
     <section class="page" id="p-updates">
       <div class="phead"><h2>Windows Updates</h2><span class="sub2" id="upVer">Reading…</span></div>
       <div class="tools2">
@@ -446,7 +469,7 @@ $$("[data-i]").forEach(e=>e.outerHTML=ic(e.dataset.i));
 
 /* ---------- navigation ---------- */
 function go(p){S.page=p;$$(".page").forEach(e=>e.classList.toggle("on",e.id==="p-"+p));$$("nav button").forEach(b=>b.classList.toggle("on",b.dataset.page===p));
- closeDrawer();if(p==="startup")loadStartup();if(p==="history")loadHistory();if(p==="registry")rcInit();if(p==="updates"&&!U.loaded)loadUpdates();if(p==="programs")renderPrograms(true);bar();ubar()}
+ closeDrawer();if(p==="startup")loadStartup();if(p==="history")loadHistory();if(p==="registry")rcInit();if(p==="services"&&!SVC.loaded)loadServices();if(p==="updates"&&!U.loaded)loadUpdates();if(p==="programs")renderPrograms(true);bar();ubar()}
 $$("nav button").forEach(b=>b.onclick=()=>go(b.dataset.page));
 $("#goProg").onclick=()=>go("programs");$("#goLarge").onclick=()=>{S.filter="large";go("programs")};
 
@@ -454,6 +477,7 @@ $("#goProg").onclick=()=>go("programs");$("#goLarge").onclick=()=>{S.filter="lar
 let IS_ADMIN=false;
 const mergeApps=()=>{S.apps=(S.reg||[]).concat(S.store||[],S.drv||[]);$("#cnt").textContent=S.apps.filter(a=>a.kind!=="Driver").length};
 async function load(){const d=await api("/api/apps");S.reg=d.apps;mergeApps();S.sel=new Set([...S.sel].filter(id=>S.apps.some(a=>a.id===id)));
+ S.version=d.version||"";if(d.version)$("#verLbl").textContent="Version "+d.version;if(d.demo)$("#demoBanner").style.display="block";
  IS_ADMIN=d.admin;const adm=$("#adm");adm.className="pill"+(d.admin?"":" no");$("#admT").textContent=d.admin?"Administrator":"Not admin — click to restart as admin";adm.style.cursor=d.admin?"default":"pointer";
  later(renderDash);later(renderPrograms);sizes();loadStore();loadDrivers()}
 /* Store apps and drivers come from slow Windows queries: the server answers at once from its cache and refreshes in the background */
@@ -558,9 +582,9 @@ function dialog(title,body,acts=[]){const o=document.createElement("div");o.clas
 const ask=(t,b,ok="Continue")=>new Promise(res=>{const m=dialog(esc(t),`<div style="white-space:pre-line">${esc(b)}</div>`,[{l:"Cancel",f:()=>{m.close();res(false)}},{l:ok,k:"pri",f:()=>{m.close();res(true)}}])});
 
 /* ---------- advanced scan (shared by the uninstall window and Force Uninstall) ---------- */
-const GROUPS=["Installed programs","Running processes","Services","Drivers","Scheduled tasks","Startup items","Shortcuts","Context menu","Firewall rules","Files & folders","Registry keys","Registry values"];
+const GROUPS=["Installed programs","Running processes","Services","Drivers","Scheduled tasks","Startup items","Shortcuts","Context menu","Firewall rules","Files & folders","Registry keys","Registry values","Temporary files","Windows temp","Broken shortcuts","Empty folders"];
 const pct=j=>j.total?Math.min(99,Math.round(j.step/j.total*100)):0;
-const GI={"Installed programs":"box","Running processes":"zap","Services":"sliders","Drivers":"chip","Scheduled tasks":"clock","Startup items":"bolt","Shortcuts":"select","Context menu":"list","Firewall rules":"shield","Files & folders":"folder","Registry keys":"key","Registry values":"key"};
+const GI={"Installed programs":"box","Running processes":"zap","Services":"sliders","Drivers":"chip","Scheduled tasks":"clock","Startup items":"bolt","Shortcuts":"select","Context menu":"list","Firewall rules":"shield","Files & folders":"folder","Registry keys":"key","Registry values":"key","Temporary files":"trash","Windows temp":"trash","Broken shortcuts":"select","Empty folders":"folder"};
 function renderPlan(root,items,sel,onChange){const g={};items.forEach(i=>(g[i.group]=g[i.group]||[]).push(i));
  const row=i=>`<div class="rrow" data-i="${i.id}"><div class="chk">${ic("check")}</div><div class="ri">${ic(GI[i.group]||"box")}</div><div><b>${esc(i.label)}${i.warn?`<span class="tagw">Review</span>`:""}</b><small>${esc(i.detail)}${i.size?" · "+fmtSize(i.size):""}</small>${i.warn?`<small class="wm">⚠ ${esc(i.warn)}</small>`:""}</div></div>`;
  root.innerHTML=`<div class="ps"><div><b class="psn"></b><small class="pss"></small></div><div class="psb"><button data-pa="rec">Recommended</button><button data-pa="all">All</button><button data-pa="none">None</button></div></div>`+
@@ -577,23 +601,28 @@ function renderPlan(root,items,sel,onChange){const g={};items.forEach(i=>(g[i.gr
 async function advScanRun(body,tick){const r=await api("/api/adv/scan",body);if(r.error)return{error:r.error};return waitJob(r.job,tick)}
 async function applyRun(plan,ids,tick){const r=await api("/api/adv/apply",{plan,ids});return waitJob(r.job,tick)}
 const mkStatus=m=>(t,s,p)=>{$("#uStat b",m.el).textContent=t;$("#uStat small",m.el).textContent=s||"";if(p!=null)$("#uStat .prog i",m.el).style.width=p+"%"};
-const uSkeleton=(top,opts)=>`${top}<div class="ustat" id="uStat"><b>Ready</b><small>Choose what happens after the uninstaller finishes.</small><div class="prog"><i></i></div></div>${opts}<div id="uPlan" class="res" style="margin-top:12px;display:none"></div>`;
+const WIZ=["Confirm","Uninstall","Scan","Review","Done"];
+const wizSteps=n=>`<div class="wizsteps">${WIZ.map((w,i)=>`<span class="step${i+1===n?" on":i+1<n?" done":""}"><i>${i+1<n?ic("check"):i+1}</i>${w}</span>`).join("")}</div>`;
+const wizStep=(m,n)=>{const e=$("#uSteps",m.el);if(e)e.innerHTML=wizSteps(n)};
+const wizLog=(m,line)=>{const e=$("#uLog",m.el);if(e){e.style.display="block";e.textContent+=(e.textContent?"\n":"")+line}};
+const uSkeleton=(top,opts)=>`<div id="uSteps">${wizSteps(1)}</div>${top}<div class="ustat" id="uStat"><b>Ready</b><small>Choose what happens after the uninstaller finishes.</small><div class="prog"><i></i></div></div>${opts}<div id="uPlan" class="res" style="margin-top:12px;display:none"></div><div class="ulog" id="uLog"></div>`;
 
 /* scan the PC for what an uninstalled program left behind, then clean it (automatically or after review) */
 async function scanPhase(m,ids,auto,status){
  ids=ids.filter(id=>{const a=S.apps.find(x=>x.id===id);return !a||!["Store","Driver"].includes(a.kind)});
- if(!ids.length){status("All clean ✓","Nothing to scan.",100);return"done"}
- status("Advanced scan","Looking through files, shortcuts, services, drivers, right-click menu entries, firewall rules, scheduled tasks, startup items and the registry…",2);
+ if(!ids.length){wizStep(m,5);status("All clean ✓","Nothing to scan.",100);return"done"}
+ wizStep(m,3);status("Advanced scan","Looking through files, shortcuts, services, drivers, right-click menu entries, firewall rules, scheduled tasks, startup items and the registry…",2);
  let j;try{j=await advScanRun({mode:"apps",ids},t=>status("Advanced scan · "+(t.phase||""),`${t.found||0} found so far`,pct(t)))}catch(e){j={error:e.message}}
- if(j.error){status("Scan failed",j.error,0);return"done"}
- if(!j.items.length){status("All clean ✓","Nothing was left behind on this PC.",100);return"done"}
+ if(j.error){wizStep(m,5);status("Scan failed",j.error,0);return"done"}
+ if(!j.items.length){wizStep(m,5);status("All clean ✓","Nothing was left behind on this PC.",100);wizLog(m,"Leftover scan: nothing left behind.");return"done"}
  const sel=new Set(j.items.filter(i=>i.checked).map(i=>i.id));
- const clean=async pick=>{m.set([]);status("Cleaning up…","Removing what you selected",3);
+ const clean=async pick=>{m.set([]);wizStep(m,4);status("Cleaning up…","Removing what you selected",3);
   const d=await applyRun(j.plan,pick,t=>status("Cleaning up…",t.label||"",Math.max(3,pct(t))));
+  wizStep(m,5);wizLog(m,`Leftover cleanup: ${d.ok} removed${d.freed?", freed "+fmtSize(d.freed):""}${d.failed?", "+d.failed+" could not be removed":""}.`);
   status(d.failed?"Cleaned — some items remain":"All clean ✓",`${d.ok} item${d.ok===1?"":"s"} removed${d.freed?" · freed "+fmtSize(d.freed):""}${d.failed?` · ${d.failed} ${IS_ADMIN?"in use or protected by Windows":"in use or need administrator rights"}`:""}`,100);
   $("#uPlan",m.el).style.display="none";m.set([{l:"Done",k:"pri",f:m.close}])};
  if(auto){await clean([...sel]);return"done"}
- status("Review what was found",`${j.items.length} item${j.items.length===1?"":"s"} left behind. Untick anything you want to keep.`,100);
+ wizStep(m,4);status("Review what was found",`${j.items.length} item${j.items.length===1?"":"s"} left behind. Untick anything you want to keep.`,100);
  const root=$("#uPlan",m.el);root.style.display="";
  const upd=()=>m.set([{l:"Skip",f:m.close},{l:`Delete selected (${sel.size})`,k:"bad",f:()=>clean([...sel])}]);
  renderPlan(root,j.items,sel,upd);upd();return"review"}
@@ -610,19 +639,21 @@ async function run(ids,quiet){let list=ids.map(id=>S.apps.find(a=>a.id===id)).fi
  if(noScan){o.adv=false;o.auto=false}
  const paint=()=>{const s=$$("#uOpts .sw",m.el);if(s.length){s[0].classList.toggle("on",o.adv);s[1].classList.toggle("on",o.auto)}};paint();
  if(!noScan)$("#uOpts",m.el).onclick=e=>{const t=e.target.closest(".tog");if(!t)return;const k=t.dataset.k;o[k]=!o[k];if(k==="auto"&&o.auto)o.adv=true;if(k==="adv"&&!o.adv)o.auto=false;paint()};
- const start=async()=>{m.set([]);if(!noScan){$("#uOpts",m.el).style.display="none";
+ const start=async()=>{m.set([]);wizStep(m,2);if(!noScan){$("#uOpts",m.el).style.display="none";
   S.set.autoscan=o.adv;S.set.autoclean=o.auto;api("/api/settings",{autoscan:o.adv,autoclean:o.auto}).catch(()=>{})}
-  if(S.set.restore){status("Creating a restore point…","",3);try{toast((await api("/api/restore",{})).msg)}catch(e){}}
+  if(S.set.restore){status("Creating a restore point…","",3);try{const r=await api("/api/restore",{});toast(r.msg);wizLog(m,"Restore point: "+r.msg)}catch(e){wizLog(m,"Restore point failed.")}}
   const gone=[],bad=[];
   for(let i=0;i<list.length;i++){const a=list[i];st(a.id,"run");
    status(`Uninstalling ${a.name}…`,list.length>1?`Program ${i+1} of ${list.length} — follow its window if one appears`:"Follow the uninstaller's window if one appears",Math.round(i/list.length*90)+3);
    try{const{job}=await api("/api/uninstall",{id:a.id,quiet});m.set([{l:"Stop waiting",f:()=>api("/api/job_cancel",{id:job})}]);const j=await waitJob(job,t=>{if(t.note)status(`Uninstalling ${a.name}…`,t.note)});m.set([]);if(j.removed){gone.push(a.id);st(a.id,"ok","Removed"+(j.reboot?" — restart Windows to finish":""))}else{bad.push({a,msg:j.msg});st(a.id,"bad",j.msg||"Not removed")}}catch(e){bad.push({a,msg:e.message});st(a.id,"bad",e.message)}}
   S.sel.clear();gone.forEach(id=>{const r=$(`.row[data-id="${id}"]`);if(r)r.classList.add("gone")});if(gone.length)await sleep(420);await load();
+  gone.forEach(id=>{const a=list.find(x=>x.id===id);if(a)wizLog(m,"Uninstalled: "+a.name)});bad.forEach(b=>wizLog(m,"Not removed: "+b.a.name+" — "+(b.msg||"")));
   const fb=(bad.map(b=>b.a).find(a=>!["Store","Driver"].includes(a.kind)));
   const tail=()=>m.set([...(fb?[{l:"Force uninstall…",k:"bad",f:()=>{m.close();forceApp(fb)}}]:[]),{l:"Done",k:"pri",f:m.close}]);
   if(bad.length)status(`${bad.length} not removed`,bad[0].msg||"",100);
   if(gone.length&&o.adv){const r=await scanPhase(m,gone,o.auto,status);if(r==="review")return;if(bad.length)toast(`${bad.length} not removed — try Force uninstall`)}
-  else if(gone.length&&!bad.length)status("Uninstalled ✓",`${gone.length} program${gone.length===1?"":"s"} removed`,100);
+  else if(gone.length&&!bad.length){wizStep(m,5);status("Uninstalled ✓",`${gone.length} program${gone.length===1?"":"s"} removed`,100)}
+  if(bad.length&&!gone.length)wizStep(m,5);
   tail()};
  m.set([{l:"Cancel",f:m.close},{l:"Uninstall",k:"bad",f:start}]);
  if(S.set.confirm===false)start()}
@@ -637,19 +668,20 @@ async function loadStartup(){const r=await api("/api/startup");
   const d=await api("/api/startup_toggle",{id:sw.dataset.tog,enable});if(d.ok)toast(enable?"Enabled — will launch at startup":"Disabled — won't launch at startup");else toast("Failed: "+d.msg);loadStartup()});
  $$("[data-d]",$("#startList")).forEach(b=>b.onclick=async()=>{if(!await ask("Remove startup entry?","This deletes the entry entirely instead of just disabling it. The program itself stays installed. You can also use the switch to disable without deleting.","Remove"))return;
   const d=await api("/api/startup_del",{id:b.dataset.d});toast(d.ok?"Entry removed":"Failed: "+d.msg);loadStartup()})}
-async function loadHistory(){const r=await api("/api/history"),lab={uninstall:"Uninstalled",clean:"Leftover cleanup",entry:"Broken entry removed",registry:"Registry cleanup",force:"Force uninstall",update:"Windows update removal"};
+async function loadHistory(){const r=await api("/api/history"),lab={uninstall:"Uninstalled",clean:"Leftover cleanup",entry:"Broken entry removed",registry:"Registry cleanup",force:"Force uninstall",update:"Windows update removal",junk:"Junk cleanup",service:"Service change"};
  $("#histList").innerHTML=r.items.map(x=>`<div class="hrow"><div class="st ${x.ok?"ok":"bad"}">${ic(x.ok?"check":"x")}</div><div><b>${esc(x.name)}</b><small>${lab[x.type]||x.type}${x.type==="clean"?` · ${x.count} items`:""}${x.size?" · "+fmtSize(x.size):""}${x.ok?"":" · incomplete"}</small></div><span class="t">${x.t}</span></div>`).join("")||'<div class="empty">Nothing here yet.</div>'}
 $("#clearHist").onclick=async()=>{await api("/api/history_clear",{});loadHistory()};
-const THEMES=[["midnight", "Midnight", "Deep black, crimson glow"], ["aurora", "Aurora", "Emerald and teal on dark"], ["ocean", "Ocean", "Navy and electric blue"], ["violet", "Violet Night", "Purple and magenta on dark"], ["ember", "Ember", "Warm amber on dark"], ["light", "Light", "Clean and bright"], ["paper", "Paper", "Warm cream light"], ["system", "Match system", "Follows Windows: Midnight at night, Light by day"]];
+const THEMES=[["midnight", "Midnight", "Deep black, crimson glow"], ["aurora", "Aurora", "Emerald and teal on dark"], ["ocean", "Ocean", "Navy and electric blue"], ["violet", "Violet Night", "Purple and magenta on dark"], ["ember", "Ember", "Warm amber on dark"], ["light", "Light", "Clean and bright"], ["paper", "Paper", "Warm cream light"], ["system", "Match system", "Follows Windows: Aurora at night, Light by day"]];
 $("#btnSet").onclick=()=>{if($("#setDlg"))return;
- const KEYS=["theme","motion","compact","confirm","autoscan","autoclean","restore"],val=(o,k)=>k==="theme"?(!o.theme||o.theme==="dark"?"midnight":o.theme):k==="motion"?o.motion!==false:!!o[k];
+ const KEYS=["theme","motion","compact","confirm","autoscan","autoclean","restore","update_auto"],val=(o,k)=>k==="theme"?(!o.theme||o.theme==="dark"?"aurora":o.theme):k==="motion"?o.motion!==false:!!o[k];
  const saved={},draft={};KEYS.forEach(k=>saved[k]=draft[k]=val(S.set,k));
  const dirty=()=>KEYS.some(k=>draft[k]!==saved[k]);
  const TG=[["Appearance","palette",[["motion","zap","Smooth animations","Hover, click and slide effects. Turn off for a calmer, faster feel"],["compact","list","Compact program list","Smaller rows so more programs fit on screen"]]],
-  ["Uninstalling","trash",[["confirm","list","Show the uninstall window first","Choose options before each uninstall. Off starts the uninstaller straight away"],["autoscan","search","Advanced scan after uninstalling","Looks for leftover files, services, drivers, right-click entries and registry keys"],["autoclean","trash","Delete leftovers automatically","Removes what the scan finds without asking. Needs the advanced scan",1],["restore","shield","Create a restore point first","Lets you roll back with Windows"+(IS_ADMIN?"":" — needs administrator rights")]]]];
+  ["Uninstalling","trash",[["confirm","list","Show the uninstall window first","Choose options before each uninstall. Off starts the uninstaller straight away"],["autoscan","search","Advanced scan after uninstalling","Looks for leftover files, services, drivers, right-click entries and registry keys"],["autoclean","trash","Delete leftovers automatically","Removes what the scan finds without asking. Needs the advanced scan",1],["restore","shield","Create a restore point first","Lets you roll back with Windows"+(IS_ADMIN?"":" — needs administrator rights")]]],
+  ["Updates","down",[["update_auto","refresh","Check for updates automatically","Off by default. When on, Purge asks GitHub once at startup if a newer release exists. It never downloads or installs anything by itself"]]]];
  const card=([k,l,d])=>`<button class="th${draft.theme===k?" on":""}" data-th="${k}"><div class="thp${k==="system"?" sys":""}">${k==="system"?`<div data-theme="midnight"><i class="s"></i><div class="m"><b></b><b></b><u></u></div></div><div data-theme="light"><i class="s"></i><div class="m"><b></b><b></b><u></u></div></div>`:`<div data-theme="${k}" style="display:flex;flex:1;background:var(--bg)"><i class="s"></i><div class="m"><b></b><b></b><u></u></div></div>`}<span class="tck">${ic("check")}</span></div><span class="tl">${l}</span><small>${d}</small></button>`;
  const tog=([k,i,t,d,dep])=>`<div class="tog${dep&&!draft.autoscan?" dis":""}" data-k="${k}"><div class="ti">${ic(i)}</div><div><b>${t}</b><small>${d}</small></div><div class="sw${draft[k]?" on":""}"></div></div>`;
- const m=dialog("Settings",`<div class="sh">${ic("palette")}Theme</div><div class="themes">${THEMES.map(card).join("")}</div>${TG.map(([h,i,L])=>`<div class="sh" style="margin-top:20px">${ic(i)}${h}</div>${L.map(tog).join("")}`).join("")}<div class="sh" style="margin-top:20px">${ic("shield")}About</div><div class="card" style="padding:14px 16px;font-size:13px;color:var(--mut);line-height:1.5">Purge · original software uninstaller. Nothing leaves this PC.</div>`);
+ const m=dialog("Settings",`<div class="sh">${ic("palette")}Theme</div><div class="themes">${THEMES.map(card).join("")}</div>${TG.map(([h,i,L])=>`<div class="sh" style="margin-top:20px">${ic(i)}${h}</div>${L.map(tog).join("")}`).join("")}<div class="sh" style="margin-top:20px">${ic("shield")}About</div><div class="card" style="padding:14px 16px;font-size:13px;color:var(--mut);line-height:1.5">Purge ${esc(S.version||"")} · original software uninstaller by Makerxm800. No account, no tracking, nothing leaves this PC except an update check you ask for.<div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" id="updBtn">${ic("refresh")}Check for updates</button><span id="updMsg"></span></div></div>`);
  const dlg=m.el.querySelector(".dlg");dlg.id="setDlg";dlg.classList.add("wide");
  const preview=()=>{["theme","motion","compact"].forEach(k=>S.set[k]=draft[k]);applyLook()};
  const revert=()=>{["theme","motion","compact"].forEach(k=>S.set[k]=saved[k]);applyLook()};
@@ -670,7 +702,12 @@ $("#btnSet").onclick=()=>{if($("#setDlg"))return;
    if(k==="autoscan"){if(!draft.autoscan){draft.autoclean=false;const c=m.el.querySelector('[data-k="autoclean"]');$(".sw",c).classList.remove("on")}m.el.querySelector('[data-k="autoclean"]').classList.toggle("dis",!draft.autoscan)}
    if(k==="motion"||k==="compact")preview();foot();return}
   const th=e.target.closest(".th");if(th){draft.theme=th.dataset.th;m.el.querySelectorAll(".th").forEach(c=>c.classList.toggle("on",c===th));preview();foot()}});
- foot()};
+ foot();
+ const ub=m.el.querySelector("#updBtn");if(ub)ub.onclick=async()=>{const msg=m.el.querySelector("#updMsg");msg.textContent="Checking GitHub…";ub.disabled=true;
+  try{const r=await api("/api/update_check",{});if(!r.ok)msg.textContent=r.msg||"Could not check.";
+   else if(r.update){msg.innerHTML=`Version ${esc(r.latest)} is available. <a href="#" id="updOpen" style="color:var(--a1);font-weight:700">Open the release page</a>`;
+    const o=m.el.querySelector("#updOpen");if(o)o.onclick=e=>{e.preventDefault();api("/api/open_releases",{})}}
+   else msg.textContent=`You're on the latest version (${esc(r.current)}).`}catch(e){msg.textContent="Could not check for updates."}ub.disabled=false}};
 
 /* ---------- shared bits ---------- */
 let dead=false;
@@ -711,7 +748,8 @@ function fReview(r){fStep(2);const sel=new Set(r.items.filter(i=>i.checked).map(
  const upd=()=>{const b=$("#fRun");b.innerHTML=`${ic("trash")}Force remove (${sel.size})`;b.disabled=!sel.size;$("#fsSel").textContent=sel.size;const sz=r.items.reduce((a,i)=>a+(sel.has(i.id)?(i.size||0):0),0);$("#fsSz").textContent=sz?fmtSize(sz):"—"};
  renderPlan($("#fList"),r.items,sel,upd);$("#fRun").onclick=()=>fRun(r,[...sel])}
 async function fRun(r,ids){if(!ids.length)return;
- if(!await ask(`Force remove ${ids.length} item${ids.length===1?"":"s"}?`,"Running programs will be stopped, and the selected files, shortcuts, services, tasks and registry entries deleted. This can't be undone.","Remove"))return;
+ if(!await ask(`Force remove ${ids.length} item${ids.length===1?"":"s"}?`,"Running programs will be stopped, and the selected files, shortcuts, services, tasks and registry entries deleted. This can't be undone."+(S.set&&S.set.restore?" A restore point will be created first.":" Tip: turn on “Create a restore point first” in Settings for extra safety."),"Remove"))return;
+ if(S.set&&S.set.restore){try{toast((await api("/api/restore",{})).msg)}catch(e){}}
  fStep(3);$("#fOut").innerHTML=`<div class="card"><b id="fpT">Starting…</b><div class="prog"><i id="fpB"></i></div></div>`;
  const d=await applyRun(r.plan,ids,t=>{$("#fpB").style.width=Math.max(2,pct(t))+"%";$("#fpT").textContent=t.label||""});const log=d.log||[];
  $("#fOut").innerHTML=`<div class="card"><div class="row3"><div class="st ${d.failed||d.error?"bad":"ok"}">${ic(d.failed||d.error?"x":"check")}</div><div><b style="font-size:16px">${d.error?esc(d.error):d.failed?"Cleaned — some items remain":"All clean ✓"}</b><div style="color:var(--mut);font-size:12.5px;margin-top:2px">${d.failed?(IS_ADMIN?"Items in use, or protected by Windows, were left alone.":"Items in use, or needing administrator rights, were left alone."):"Everything you selected is gone."}</div></div><button class="btn pri" id="fDone" style="margin-left:auto">Done</button></div>
@@ -719,6 +757,43 @@ async function fRun(r,ids){if(!ids.length)return;
   <div class="res">${log.map(l=>`<div class="rrow" style="cursor:default"><div class="st ${l.ok?"ok":"bad"}">${ic(l.ok?"check":"x")}</div><div><b>${esc(l.label)}</b><small>${esc(l.detail)}${l.note?" — "+esc(l.note):""}</small></div></div>`).join("")}</div>`;
  $("#fDone").onclick=()=>{fReset();$("#fName").value="";$("#fPath").value=""};load()}
 fMode("file");
+
+/* ---------- services ---------- */
+const SVC={items:[],loaded:false};
+async function loadServices(){try{const d=await api("/api/services",{});SVC.items=d.items;SVC.loaded=true;renderServices()}catch(e){$("#svcList").innerHTML='<div class="empty">Could not read services.</div>'}}
+function renderServices(){const q=($("#svcQ").value||"").toLowerCase();
+ const items=SVC.items.filter(x=>!q||x.display.toLowerCase().includes(q)||x.name.toLowerCase().includes(q));
+ $("#svcCount").textContent=SVC.items.length+" services";
+ $("#svcList").innerHTML=items.slice(0,300).map(x=>`<div class="hrow" style="gap:14px"><div class="st ${x.state==="Running"?"ok":""}">${ic("sliders")}</div>
+  <div style="min-width:0;flex:1"><b>${esc(x.display)}${x.critical?' <span class="tagw">Protected</span>':""}</b><small>${esc(x.name)} · ${esc(x.state)} · starts: ${esc(x.start)}${x.desc?" · "+esc(x.desc):""}</small></div>
+  ${x.critical?"":`<button class="btn" data-svc="${esc(x.name)}" data-act="${x.state==="Running"?"stop":"start"}" style="padding:8px 12px">${x.state==="Running"?"Stop":"Start"}</button>
+  <button class="btn" data-svc="${esc(x.name)}" data-act="${x.start==="Disabled"?"enable":"disable"}" style="padding:8px 12px">${x.start==="Disabled"?"Enable":"Disable"}</button>
+  <button class="btn bad" data-svc="${esc(x.name)}" data-act="delete" style="padding:8px 12px">Delete</button>`}</div>`).join("")||'<div class="empty">No services match.</div>'}
+$("#svcQ").oninput=renderServices;$("#svcRefresh").onclick=loadServices;
+$("#svcList").onclick=async e=>{const b=e.target.closest("[data-svc]");if(!b)return;const{name,act}=b.dataset;
+ if(act==="delete"&&!await ask("Delete this service?",`"${name}" will be removed from Windows. Only do this for leftovers from programs you already uninstalled. This can't be undone.`,"Delete"))return;
+ if(act==="disable"&&!await ask("Disable this service?",`"${name}" won't start with Windows any more. You can enable it again here.`,"Disable"))return;
+ const r=await api("/api/service_action",{name,action:act});toast(r.ok?`Service ${act} done`:r.msg);if(r.ok)loadServices()};
+
+/* ---------- junk cleaner ---------- */
+let JUNK={plan:null,items:[],sel:new Set()};
+$("#junkScan").onclick=async()=>{const b=$("#junkScan");b.disabled=true;b.textContent="Scanning…";$("#junkStat").textContent="";
+ try{const{job}=await api("/api/junk/scan",{});const j=await waitJob(job,()=>{});
+  if(j.error){toast(j.error)}else{JUNK={plan:j.plan,items:j.items,sel:new Set(j.items.filter(i=>i.checked).map(i=>i.id))};
+   $("#junkStat").textContent=j.items.length?`${j.items.length} items found — review before deleting`:"No junk found. Nice and clean.";
+   if(j.items.length){$("#junkOut").innerHTML='<div class="res" id="junkList"></div><div class="row3" style="margin-top:14px"><button class="btn bad" id="junkClean" style="margin-left:auto"></button></div>';
+    const upd=()=>{$("#junkClean").innerHTML=`${ic("trash")}Delete selected (${JUNK.sel.size})`;$("#junkClean").disabled=!JUNK.sel.size};
+    renderPlan($("#junkList"),JUNK.items,JUNK.sel,upd);upd();$("#junkClean").onclick=junkClean}
+   else $("#junkOut").innerHTML=""}}
+ catch(e){toast("Scan failed: "+e.message)}b.disabled=false;b.textContent="Scan for junk"};
+async function junkClean(){const n=JUNK.sel.size;if(!n)return;
+ const restore=S.set&&S.set.restore;
+ if(!await ask(`Delete ${n} junk item${n===1?"":"s"}?`,"Only the ticked items are removed."+(restore?" A restore point will be created first.":" Tip: turn on “Create a restore point first” in Settings for extra safety."),"Delete"))return;
+ if(restore){try{toast((await api("/api/restore",{})).msg)}catch(e){}}
+ const{job}=await api("/api/junk/clean",{plan:JUNK.plan,ids:[...JUNK.sel]});
+ const d=await waitJob(job,()=>{});
+ $("#junkOut").innerHTML=`<div class="card"><b>${d.failed?"Cleaned — some items remain":"All clean ✓"}</b><div style="color:var(--mut);margin-top:4px">${d.ok} item${d.ok===1?"":"s"} removed${d.freed?" · freed "+fmtSize(d.freed):""}${d.failed?" · "+d.failed+" could not be removed (in use or need administrator rights)":""}</div></div>`;
+ $("#junkStat").textContent=""}
 
 /* ---------- registry cleaner ---------- */
 const RC={areas:[],on:new Set(),items:[],sel:new Set(),auto:false,scanned:false,busy:false,last:"",solved:0};
@@ -783,7 +858,7 @@ async function uRemove(){const kbs=[...U.sel];if(!await ask(`Uninstall ${kbs.len
 
 /* ---------- look & feel ---------- */
 addEventListener("keydown",e=>{if(!e.altKey||e.ctrlKey||e.metaKey||$(".ov"))return;const pg=["dash","programs","startup","history","force","registry","updates"][+e.key-1];if(pg){const b=$(`nav button[data-page="${pg}"]`);if(b){e.preventDefault();b.click()}}});
-function applyLook(){let t=S.set.theme||"midnight";if(t==="dark")t="midnight";const r=document.documentElement,eff=t==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"midnight"):t;
+function applyLook(){let t=S.set.theme||"aurora";if(t==="dark")t="aurora";const r=document.documentElement,eff=t==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"aurora"):t;
  r.dataset.theme=eff;r.dataset.motion=S.set.motion===false?"off":"on";r.dataset.compact=S.set.compact?"on":"off"}
 matchMedia("(prefers-color-scheme: light)").addEventListener("change",()=>{if(S.set.theme==="system")applyLook()});
 document.addEventListener("pointerdown",e=>{const b=e.target.closest(".btn,.chip,.seg button,.sidebtn,nav button");if(!b||b.classList.contains("off"))return;
@@ -798,11 +873,12 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)ping()});
 addEventListener("pagehide",()=>{try{navigator.sendBeacon("/api/bye?t="+TOKEN)}catch(e){}});
 $("#btnQuit").onclick=async()=>{if(!await ask("Quit Purge?","The app will close completely.","Quit"))return;dead=true;try{await api("/api/quit",{})}catch(e){}overlay("Purge has closed","You can close this tab now.")};
 $$("[data-i]").forEach(e=>e.outerHTML=ic(e.dataset.i));
-api("/api/mode").then(m=>{if(m.native)$("#btnWeb").style.display=""}).catch(()=>{});
+api("/api/mode").then(m=>{if(m.native)$("#btnWeb").style.display="";if(m.platform==="mac"){const b=document.querySelector('nav button[data-page="services"]');if(b)b.style.display="none"}}).catch(()=>{});
 $("#btnWeb").onclick=async()=>{await api("/api/open_browser",{});toast("Opened the web version in your browser")};
 document.addEventListener("contextmenu",e=>e.preventDefault(),{capture:true});
 document.addEventListener("dragstart",e=>e.preventDefault());
-(async()=>{ping();const st=api("/api/settings",{}).then(v=>{S.set=v;applyLook()}).catch(()=>{});await Promise.all([st,load()])})();
+(async()=>{ping();const st=api("/api/settings",{}).then(v=>{S.set=v;applyLook()}).catch(()=>{});await Promise.all([st,load()]);
+ if(S.set&&S.set.update_auto){try{const r=await api("/api/update_check",{});if(r.ok&&r.update)toast(`Purge ${r.latest} is available — open Settings to get it`)}catch(e){}}})();
 </script>
 </body>
 </html>

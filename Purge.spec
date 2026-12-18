@@ -1,10 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Build recipe for the folder version of Purge (fast start).
+"""Build recipe for Purge on Windows: a real installed folder ("onedir").
 
 Usage:  python -m PyInstaller --noconfirm --clean Purge.spec
-Result: dist\\Purge\\Purge.exe  (ship the whole Purge folder)
+Result: dist\\Purge\\Purge.exe plus its files - the installer
+(installer\\Purge.iss) packages this whole folder, so Purge lands on disk
+like a normal program with shortcuts and an Installed Apps entry.
 
-GitHub builds this automatically for you - see .github/workflows/windows.yml.
+There is deliberately NO single-file ("onefile") build any more: onefile
+extracts itself to a temp folder on every launch and deletes it on exit,
+which is exactly what made v1 disappear and look virus-like.
+GitHub builds this automatically - see .github/workflows/windows.yml.
 """
 
 datas = [("ui", "ui")]
@@ -58,7 +63,7 @@ exe = EXE(
     entitlements_file=None,
     icon="purge.ico",
     version="version.txt",
-    uac_admin=True,         # ask for administrator rights at launch
+    uac_admin=False,        # start like a normal app; Purge asks for admin only when a job needs it
 )
 
 coll = COLLECT(

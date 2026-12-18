@@ -69,13 +69,15 @@ footer a{color:var(--mut)}
 
 <section id="features">
   <h2>Everything in one place</h2>
-  <p class="sub">Eight tools that cover the whole job, from uninstalling to tidying up what is left.</p>
+  <p class="sub">Tools that cover the whole job, from uninstalling to tidying up what is left.</p>
   <div class="grid">
     <div class="card"><h3>Programs</h3><p>Browse everything installed — version, size, install date and source (you, all users, Microsoft Store, drivers). Search, filter, uninstall one or many, quiet uninstall, protected drivers blocked.</p></div>
     <div class="card"><h3>Advanced scan</h3><p>After an uninstall, Purge hunts leftovers: running processes, services, drivers, scheduled tasks, startup items, shortcuts, right-click menu entries, firewall rules, files and registry keys. Review and tick exactly what goes.</p></div>
     <div class="card"><h3>Force Uninstall</h3><p>For stubborn programs or portable apps that were never installed. Pick a file or folder and Purge scans the whole PC for everything tied to it.</p></div>
     <div class="card"><h3>Registry Cleaner</h3><p>Finds broken and orphaned registry entries. A backup is saved before every clean, and you can restore it later.</p></div>
     <div class="card"><h3>Startup manager</h3><p>See what launches with Windows, switch items on or off, or remove them completely.</p></div>
+    <div class="card"><h3>Junk Cleaner</h3><p>Temporary files, broken shortcuts and empty folders — scanned first, deleted only after you review and tick.</p></div>
+    <div class="card"><h3>Services</h3><p>See Windows background services, start/stop/disable them, or delete leftovers. Services Windows needs are protected.</p></div>
     <div class="card"><h3>Windows Updates</h3><p>List installed Windows updates and uninstall the ones Windows allows you to remove.</p></div>
     <div class="card"><h3>History</h3><p>A log of everything Purge removed, so you always know what happened.</p></div>
     <div class="card"><h3>Themes &amp; settings</h3><p>8 themes (Midnight, Aurora, Ocean, Violet Night, Ember, Light, Paper, Match system), animations, compact list, restore points and more.</p></div>
@@ -84,7 +86,7 @@ footer a{color:var(--mut)}
 
 <section id="how">
   <h2>How it works</h2>
-  <p class="sub">Three steps, and you are in control the whole way.</p>
+  <p class="sub">A five-step wizard — Confirm, Uninstall, Scan, Review, Done — and you are in control the whole way.</p>
   <div class="steps">
     <div class="step"><i>1</i><h3>Uninstall</h3><p>Pick a program and Purge runs its own uninstaller — quiet if it supports it, with a UAC prompt when needed.</p></div>
     <div class="step"><i>2</i><h3>Scan &amp; review</h3><p>Purge searches the whole PC for leftovers and groups them with sizes and risk warnings. Tick or untick single items, whole groups, or use Recommended / All / None.</p></div>
@@ -108,8 +110,9 @@ footer a{color:var(--mut)}
   <h2>FAQ</h2>
   <p class="sub">Quick answers to the usual questions.</p>
   <details><summary>Does Purge need internet?</summary><p>No. It scans and cleans your PC locally.</p></details>
-  <details><summary>Why does it ask for administrator rights?</summary><p>Removing services, drivers, scheduled tasks and protected registry keys needs them. Without admin, those items would be skipped.</p></details>
-  <details><summary>Does Purge work on Mac?</summary><p>No. Purge is Windows-only because it works with the Windows registry, services, drivers, Windows Updates and Microsoft Store apps. macOS has none of those, so a Mac version with the same features is not possible.</p></details>
+  <details><summary>Why does it ask for administrator rights?</summary><p>Purge starts without admin rights and only asks when a job needs them: removing system-wide programs, services, drivers, scheduled tasks and protected registry keys. Without admin, those items are skipped instead of failing.</p></details>
+  <details><summary>Does Purge work on Mac?</summary><p>Yes — there is a macOS version with the same interface, built around Applications, Homebrew and launchd instead of the Windows registry. A few Windows-only tools differ there, and the app says so honestly.</p></details>
+  <details><summary>Why does Windows warn when I install it?</summary><p>Purge is not code-signed yet, so SmartScreen warns about any new unsigned app. Download only from the GitHub Releases page, then choose More info, Run anyway. Signing is the planned fix.</p></details>
   <details><summary>Something is still left after cleaning.</summary><p>Items in use or protected by Windows are left alone. Close the program, restart Windows, and scan again. For stubborn leftovers, use Force Uninstall.</p></details>
   <details><summary>I removed the wrong thing in the registry.</summary><p>Open the Registry Cleaner and use Restore to bring back a saved backup.</p></details>
 </section>
