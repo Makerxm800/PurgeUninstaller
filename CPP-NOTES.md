@@ -42,7 +42,7 @@ not hand you untested C++ that touches your registry.
 ## What I did instead
 
 - Removed `build.bat` and `extras.py` entirely.
-- Added `Purge.spec` and `Purge-onefile.spec` — no command-line flags, no batch prompts.
+- Added `Purge.spec` (installed-folder build) and an Inno Setup installer — no command-line flags, no batch prompts. The old single-file build was removed in 2.0.0 because extracting to a temp folder on every launch made Purge disappear and look virus-like.
 - Added `.github/workflows/windows.yml`: GitHub builds both exes on `windows-latest`
   (Python 3.12, PyInstaller, pywebview), uploads them as downloadable files, and attaches
   them to a Release when you push a tag like `v1.0.0`.

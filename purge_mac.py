@@ -34,6 +34,7 @@ import datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
+VERSION = "2.0.0"
 APP = "Purge"
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 UI_DIR = os.path.join(BASE_DIR, "ui")
@@ -76,8 +77,8 @@ def save_json(name, obj):
 
 def settings():
     s = {"restore": False, "autoscan": True, "confirm": True, "autoclean": False,
-         "rc_auto": False, "always_admin": False, "theme": "midnight",
-         "accent": "crimson", "motion": True, "compact": False}
+         "rc_auto": False, "always_admin": False, "theme": "aurora",
+         "accent": "crimson", "motion": True, "compact": False, "update_auto": False}
     s.update(load_json("settings.json", {}))
     if s.get("theme") == "dark":
         s["theme"] = "midnight"
@@ -347,7 +348,7 @@ def public(a):
 
 
 def api_apps(q, b):
-    return dict(apps=[public(a) for a in read_apps()], admin=IS_ADMIN)
+    return dict(apps=[public(a) for a in read_apps()], admin=IS_ADMIN, version=VERSION)
 
 
 def api_store(q, b):
@@ -1137,7 +1138,7 @@ def api_updates_open(q, b):
 def api_settings(q, b):
     s = settings()
     if b:
-        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact"):
+        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact", "update_auto"):
             if k in b:
                 s[k] = bool(b[k])
         if b.get("theme") in THEMES:
@@ -1191,6 +1192,100 @@ def api_relaunch_admin(q, b):
 def api_mode(q, b):
     return dict(native=NATIVE, platform="mac")
 
+def _ver_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
+def api_update_check(q, b):
+    """Manual update check against GitHub releases; never installs anything."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            "https://api.github.com/repos/Makerxm800/PurgeUninstaller/releases/latest",
+            headers={"User-Agent": f"Purge/{VERSION}", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        latest = str(data.get("tag_name", "")).lstrip("vV")
+        return dict(ok=True, current=VERSION, latest=latest,
+                    update=_ver_tuple(latest) > _ver_tuple(VERSION),
+                    url=data.get("html_url") or "https://github.com/Makerxm800/PurgeUninstaller/releases")
+    except Exception as e:
+        return dict(ok=False, current=VERSION, msg=f"Could not check for updates: {e}")
+def api_open_releases(q, b):
+    run(["open", "https://github.com/Makerxm800/PurgeUninstaller/releases"], timeout=10)
+    return dict(ok=True)
+
+# Junk cleaner (macOS): review-before-delete, paths must stay in the home folder.
+JUNK = {}
+def _junk_ok(path):
+    home = os.path.normpath(os.path.expanduser("~"))
+    n = os.path.normpath(str(path))
+    return n.startswith(home + os.sep) and n != home and not n.startswith(DATA)
+def api_junk_scan(q, b):
+    def scan(job):
+        items, now = [], time.time()
+        def add(group, label, detail, path, size=0, checked=True, warn=""):
+            items.append(dict(id=str(len(items)), kind="junk", group=group, label=label,
+                              detail=detail, path=path, size=size, checked=checked, warn=warn))
+        tmp = os.environ.get("TMPDIR", "/tmp")
+        try:
+            for name in os.listdir(tmp)[:300]:
+                p = os.path.join(tmp, name)
+                try:
+                    if now - os.path.getmtime(p) >= 86400 and _junk_ok(p):
+                        add("Temporary files", name, p, p, dir_size(p, limit=3))
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        caches = os.path.expanduser("~/Library/Caches")
+        try:
+            for name in os.listdir(caches)[:200]:
+                p = os.path.join(caches, name)
+                if os.path.isdir(p):
+                    sz = dir_size(p, limit=3)
+                    if sz > 10 * 1024 * 1024:
+                        add("Temporary files", f"Cache: {name}", p, p, sz, checked=False,
+                            warn="App cache - the app will rebuild it, but may sign you out")
+        except OSError:
+            pass
+        support = os.path.expanduser("~/Library/Application Support")
+        try:
+            for name in os.listdir(support)[:300]:
+                p = os.path.join(support, name)
+                try:
+                    if os.path.isdir(p) and not os.listdir(p):
+                        add("Empty folders", name, p, p)
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        plan = uuid.uuid4().hex[:12]
+        JUNK[plan] = {i["id"]: i for i in items}
+        keep = ("id", "kind", "group", "label", "detail", "checked", "size", "warn")
+        JOBS[job] = dict(state="done", plan=plan, items=[{k: i[k] for k in keep} for i in items])
+    return dict(job=new_job(scan))
+def api_junk_clean(q, b):
+    plan = JUNK.get(b.get("plan", ""), {})
+    ids = [str(i) for i in b.get("ids", [])]
+    def clean(job):
+        ok = failed = freed = 0
+        for i in ids:
+            it = plan.get(i)
+            if not it or not _junk_ok(it["path"]):
+                failed += 1
+                continue
+            try:
+                freed += dir_size(it["path"], limit=3)
+                if os.path.isdir(it["path"]) and not os.path.islink(it["path"]):
+                    shutil.rmtree(it["path"])
+                else:
+                    os.remove(it["path"])
+                ok += 1
+            except OSError:
+                failed += 1
+        add_history(dict(type="junk", name="Junk cleanup", ok=failed == 0, count=ok, size=freed))
+        JOBS[job] = dict(state="done", ok=ok, failed=failed, freed=freed)
+    return dict(job=new_job(clean))
+
 
 def api_open_browser(q, b):
     run(["open", f"http://127.0.0.1:{PORT}/?t={TOKEN}"], timeout=10)
@@ -1223,7 +1318,9 @@ ROUTES = {"/api/apps": api_apps, "/api/size": api_size, "/api/uninstall": api_un
           "/api/reg/ignored": api_reg_ignored, "/api/updates": api_updates,
           "/api/updates/remove": api_updates_remove, "/api/updates/open": api_updates_open,
           "/api/store": api_store, "/api/drivers": api_drivers, "/api/mode": api_mode,
-          "/api/open_browser": api_open_browser, "/api/save_csv": api_save_csv}
+          "/api/open_browser": api_open_browser, "/api/save_csv": api_save_csv,
+          "/api/update_check": api_update_check, "/api/open_releases": api_open_releases,
+          "/api/junk/scan": api_junk_scan, "/api/junk/clean": api_junk_clean}
 
 STATIC = {"/logo.png": ("logo.png", "image/png"), "/favicon.png": ("logo.png", "image/png")}
 _STATIC_CACHE = {}

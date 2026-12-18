@@ -1,41 +1,68 @@
 """
 PURGE - Software Uninstaller for Windows
 Backend + window launcher. Zero third-party dependencies (stdlib only).
-The UI lives in ui/index.html and opens in its own app window (Microsoft Edge app mode).
+The UI lives in ui/index.html and opens in its own app window (WebView2 via
+pywebview when bundled; otherwise the default browser as a fallback).
+
+Packaging note (v2): Purge ships as a real installed folder (PyInstaller
+"onedir") wrapped in a proper installer - never as a single-file exe that
+extracts itself to a temp folder at launch. That temp-extraction behaviour,
+plus always asking for administrator rights, is what made v1 look
+virus-like to Windows and antivirus tools and left no installed files behind.
 """
 import os, sys, re, json, time, uuid, ctypes, secrets, shutil, subprocess, threading, webbrowser
 import datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
+VERSION = "2.0.0"
+# Demo mode (--demo or PURGE_DEMO=1): sample programs only, every destructive
+# action is refused. It exists for screenshots and tests; it is never on by
+# default and ships no fake data into a normal run.
+DEMO = "--demo" in sys.argv or os.environ.get("PURGE_DEMO") == "1"
+
 try:
     import winreg as wr
 except ImportError:
-    # Purge cleans the Windows registry, services, drivers, Windows Updates and
-    # Store apps - none of those exist on macOS/Linux, so there is no version
-    # with the same features there. Say so clearly (a dialog on Mac, where a
-    # windowed app has no console to print to) instead of failing silently.
-    _MSG = ("Purge is a Windows app.\n\nIt removes programs by reading the Windows "
-            "registry, services, drivers, Windows Updates and Microsoft Store "
-            "apps - macOS and Linux have none of those, so Purge cannot run "
-            "here.\n\nPlease run Purge on Windows 10 or 11.")
-    print(_MSG)
-    try:
-        if sys.platform == "darwin":
-            subprocess.run(["osascript", "-e",
-                            'display dialog "Purge is a Windows app.\\n\\nIt cleans the Windows registry, '
-                            'services, drivers, Windows Updates and Store apps - macOS has none of those, '
-                            'so Purge cannot run here.\\n\\nPlease run Purge on Windows 10 or 11." '
-                            'with title "Purge" buttons {"OK"} default button "OK"'],
-                           capture_output=True, timeout=120)
-    except Exception:
-        pass
-    sys.exit(1)
+    if DEMO:
+        class _WinRegStub:
+            """Just enough winreg surface for demo mode / Linux unit tests."""
+            HKEY_LOCAL_MACHINE = HKEY_CURRENT_USER = HKEY_CLASSES_ROOT = 0
+            KEY_READ = KEY_WRITE = KEY_SET_VALUE = KEY_WOW64_64KEY = KEY_WOW64_32KEY = 0
+            REG_SZ = REG_EXPAND_SZ = REG_DWORD = REG_BINARY = REG_MULTI_SZ = 0
+            def OpenKey(self, *a, **k):
+                raise OSError("demo mode: no Windows registry")
+            def __getattr__(self, name):
+                def _raise(*a, **k):
+                    raise OSError("demo mode: no Windows registry")
+                return _raise
+        wr = _WinRegStub()
+    else:
+        # Purge cleans the Windows registry, services, drivers, Windows Updates and
+        # Store apps - none of those exist on macOS/Linux, so there is no version
+        # with the same features there. Say so clearly (a dialog on Mac, where a
+        # windowed app has no console to print to) instead of failing silently.
+        _MSG = ("Purge is a Windows app.\n\nIt removes programs by reading the Windows "
+                "registry, services, drivers, Windows Updates and Microsoft Store "
+                "apps - macOS and Linux have none of those, so Purge cannot run "
+                "here.\n\nPlease run Purge on Windows 10 or 11.")
+        print(_MSG)
+        try:
+            if sys.platform == "darwin":
+                subprocess.run(["osascript", "-e",
+                                'display dialog "Purge is a Windows app.\\n\\nIt cleans the Windows registry, '
+                                'services, drivers, Windows Updates and Store apps - macOS has none of those, '
+                                'so Purge cannot run here.\\n\\nPlease run Purge on Windows 10 or 11." '
+                                'with title "Purge" buttons {"OK"} default button "OK"'],
+                               capture_output=True, timeout=120)
+        except Exception:
+            pass
+        sys.exit(1)
 
 APP = "Purge"
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 UI_DIR = os.path.join(BASE_DIR, "ui")
-DATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP)
+DATA = os.environ.get("PURGE_DATA_DIR") or os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP)
 os.makedirs(DATA, exist_ok=True)
 TOKEN = secrets.token_urlsafe(24)
 CNW = 0x08000000  # CREATE_NO_WINDOW
@@ -141,8 +168,13 @@ def save_json(name, data):
 
 
 def settings():
-    s = {"restore": False, "autoscan": True, "confirm": True, "autoclean": False, "rc_auto": False, "always_admin": True,
-         "theme": "midnight", "accent": "crimson", "motion": True}
+    # always_admin defaults OFF in v2: Purge starts like a normal app and asks
+    # for administrator rights only when a system-wide job needs them (or via
+    # the sidebar button). Demanding admin at every launch was a big part of
+    # why v1 looked suspicious. update_auto also defaults off: the update
+    # check is manual unless the user turns it on.
+    s = {"restore": False, "autoscan": True, "confirm": True, "autoclean": False, "rc_auto": False, "always_admin": False,
+         "update_auto": False, "theme": "aurora", "accent": "crimson", "motion": True}
     s.update(load_json("settings.json", {}))
     if s.get("theme") == "dark":  # older versions
         s["theme"] = "midnight"
@@ -272,9 +304,21 @@ for _f in os.listdir(ICON_DIR):  # drop low-res icons cached by older versions
             pass
 
 _VP = ctypes.c_void_p
-_user32 = ctypes.WinDLL("user32", use_last_error=True)
-_gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
-_shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+class _DllStub:
+    """Stand-in for Windows DLLs in demo mode / Linux tests: attribute access
+    returns another stub so module-level argtypes setup is harmless, and
+    calling one raises instead of pretending to work."""
+    def __getattr__(self, name):
+        return _DllStub()
+    def __call__(self, *a, **k):
+        raise OSError("Windows API unavailable (demo mode)")
+def _dll(name):
+    if sys.platform == "win32":
+        return ctypes.WinDLL(name, use_last_error=True)
+    return _DllStub()
+_user32 = _dll("user32")
+_gdi32 = _dll("gdi32")
+_shell32 = _dll("shell32")
 _user32.GetDC.restype, _user32.GetDC.argtypes = _VP, [_VP]
 _user32.ReleaseDC.argtypes = [_VP, _VP]
 _user32.DestroyIcon.argtypes = [_VP]
@@ -799,7 +843,7 @@ class _SEI(ctypes.Structure):
 
 _shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SEI)]
 _shell32.ShellExecuteExW.restype = wt.BOOL
-_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_k32 = _dll("kernel32")
 _k32.WaitForSingleObject.argtypes = [_VP, wt.DWORD]
 _k32.WaitForSingleObject.restype = wt.DWORD
 _k32.GetExitCodeProcess.argtypes = [_VP, ctypes.POINTER(wt.DWORD)]
@@ -929,6 +973,8 @@ STORE_L = Swr("store_rows", _fetch_store_rows, _build_store_apps)
 
 
 def api_store(q, b):
+    if DEMO:
+        return dict(apps=[], fresh=True)
     apps, fresh = STORE_L.get(bool(b and b.get("refresh")))
     return dict(apps=[public(x) for x in apps], fresh=fresh)
 
@@ -1029,6 +1075,8 @@ DRV_L = Swr("driver_rows", _fetch_driver_rows, _build_driver_apps)
 
 
 def api_drivers(q, b):
+    if DEMO:
+        return dict(apps=[], fresh=True)
     apps, fresh = DRV_L.get(bool(b and b.get("refresh")))
     return dict(apps=[public(x) for x in apps], fresh=fresh)
 
@@ -2132,6 +2180,11 @@ def adv_prepare(b):
 
 
 def api_adv_scan(q, b):
+    if DEMO:
+        job = uuid.uuid4().hex
+        JOBS[job] = dict(state="done", plan="demo", name="Example Photo Editor",
+                         notes=[], items=demo_scan_items())
+        return dict(job=job)
     anchors, notes, err = adv_prepare(b)
     if err:
         return dict(error=err)
@@ -2302,6 +2355,13 @@ def adv_apply_job(job, pid, ids):
 
 
 def api_adv_apply(q, b):
+    if DEMO:
+        items = demo_scan_items()
+        picked = [items[int(i)] for i in b.get("ids", []) if str(i).isdigit() and int(i) < len(items)]
+        job = uuid.uuid4().hex
+        JOBS[job] = dict(state="done", ok=len(picked), failed=0,
+                         freed=sum(i["size"] for i in picked))
+        return dict(job=job)
     plan = b.get("plan", "")
     if plan not in ADV:
         return dict(error="That scan expired - run it again.")
@@ -2310,6 +2370,8 @@ def api_adv_apply(q, b):
 
 # ---------------- windows updates ----------------
 def api_updates(q, b):
+    if DEMO:
+        return dict(items=[], version="Demo mode")
     rows = ps_json("Get-HotFix | ForEach-Object { [pscustomobject]@{ id=$_.HotFixID; type=$_.Description; by=$_.InstalledBy; "
                    "on=$(if($_.InstalledOn){$_.InstalledOn.ToString('yyyy-MM-dd')}else{''}) } } | ConvertTo-Json -Compress", 90)
     items = []
@@ -2373,9 +2435,301 @@ def api_updates_open(q, b):
     return dict(ok=True)
 
 
+# ---------------- demo mode (screenshots/tests only) ----------------
+_DEMO_APPS = [
+    ("Example Photo Editor", "Example Softworks", "4.2.1", 412_000_000, "20261102", "64-bit"),
+    ("Example Game Launcher", "PlayExample", "1.9.0", 1_850_000_000, "20261018", "64-bit"),
+    ("Old Toolbar Helper", "ToolbarCo", "0.9.4", 18_000_000, "20250311", "32-bit"),
+    ("Example Music Player", "Example Softworks", "7.0.3", 96_000_000, "20261201", "64-bit"),
+    ("ChatExample", "ChatExample Inc", "2.5.0", 210_000_000, "20261120", "User"),
+    ("Example PDF Reader", "DocExample", "3.1.0", 64_000_000, "20260905", "32-bit"),
+    ("Purge", "Makerxm800", VERSION, 42_000_000, "20261218", "64-bit"),
+]
+def demo_apps():
+    apps = []
+    for name, pub, ver, size, date, kind in _DEMO_APPS:
+        aid = uuid.uuid5(uuid.NAMESPACE_URL, f"demo|{name}").hex[:12]
+        a = dict(id=aid, name=name, publisher=pub, version=ver, size=size, sizedone=True,
+                 date=parse_date(date), loc=f"C:\\Program Files\\{name}", kind=kind,
+                 uninstall=f'"C:\\Program Files\\{name}\\unins000.exe"', quiet="",
+                 url="", icon="", comments="", contact="", root=0, flag=0, sub=name,
+                 hive="HKEY_LOCAL_MACHINE", path=UNINSTALL)
+        APPS[aid] = a
+        apps.append(a)
+    return apps
+
+def demo_scan_items():
+    raw = [
+        ("path", "Files & folders", "Example Photo Editor folder",
+         "C:\\Users\\you\\AppData\\Roaming\\Example Photo Editor", True, 24_000_000, ""),
+        ("path", "Files & folders", "Example Photo Editor cache",
+         "C:\\Users\\you\\AppData\\Local\\Example Photo Editor\\Cache", True, 61_000_000, ""),
+        ("lnk", "Shortcuts", "Example Photo Editor.lnk",
+         "C:\\Users\\you\\Desktop\\Example Photo Editor.lnk", True, 0, ""),
+        ("run", "Startup items", "ExamplePhotoUpdater",
+         "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", True, 0, ""),
+        ("regkey", "Registry keys", "Example Softworks\\Photo Editor",
+         "HKEY_CURRENT_USER\\Software\\Example Softworks\\Photo Editor", True, 0, ""),
+        ("service", "Services", "Example Photo Helper service",
+         "Runs C:\\Program Files\\Example Photo Editor\\helper.exe", False, 0,
+         "Shared-looking service - check before removing"),
+        ("fw", "Firewall rules", "Example Photo Editor (inbound)",
+         "Windows Firewall rule for PhotoEditor.exe", True, 0, ""),
+    ]
+    return [dict(id=str(i), kind=k, group=g, label=l, detail=d, checked=c, size=sz, warn=w)
+            for i, (k, g, l, d, c, sz, w) in enumerate(raw)]
+
+def demo_block():
+    """Refusal returned by every destructive endpoint in demo mode."""
+    return dict(ok=False, error="Demo mode: nothing is uninstalled or deleted.",
+                msg="Demo mode: nothing is uninstalled or deleted.")
+
+# Destructive endpoints: in demo mode these never run.
+_DESTRUCTIVE = {"/api/restore", "/api/remove_entry",
+                "/api/reg/clean", "/api/reg/restore", "/api/reg/backup_delete",
+                "/api/startup_del", "/api/startup_toggle", "/api/updates/remove",
+                "/api/history_clear", "/api/relaunch_admin"}
+
+# ---------------- update check (manual, honest) ----------------
+def _ver_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
+def check_update(fetch=None):
+    """Ask GitHub for the latest release. Manual only (or opt-in auto-check);
+    never downloads or installs anything - it just reports and links out."""
+    url = "https://api.github.com/repos/Makerxm800/PurgeUninstaller/releases/latest"
+    try:
+        if fetch is None:
+            import urllib.request
+            req = urllib.request.Request(url, headers={"User-Agent": f"Purge/{VERSION}",
+                                                        "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.loads(r.read().decode("utf-8"))
+        else:
+            data = fetch(url)
+        latest = str(data.get("tag_name", "")).lstrip("vV")
+        page = data.get("html_url") or "https://github.com/Makerxm800/PurgeUninstaller/releases"
+        return dict(ok=True, current=VERSION, latest=latest,
+                    update=_ver_tuple(latest) > _ver_tuple(VERSION), url=page)
+    except Exception as e:
+        return dict(ok=False, current=VERSION, msg=f"Could not check for updates: {e}")
+def api_update_check(q, b):
+    if DEMO:
+        return dict(ok=True, current=VERSION, latest=VERSION, update=False,
+                    url="https://github.com/Makerxm800/PurgeUninstaller/releases", demo=True)
+    return check_update()
+def api_open_url(q, b):
+    # Only ever open Purge's own release page (no arbitrary URLs from the UI).
+    open_url("https://github.com/Makerxm800/PurgeUninstaller/releases")
+    return dict(ok=True)
+
+# ---------------- services manager ----------------
+# Services Windows itself needs: Purge shows them but refuses to stop,
+# disable or delete them. Deleting any service needs an explicit confirm in
+# the UI and administrator rights; nothing here runs automatically.
+CRITICAL_SERVICES = {"rpcss", "dcomlaunch", "lsm", "plugplay", "power", "profsvc",
+                     "schedule", "sens", "winmgmt", "eventlog", "dhcp", "dnscache",
+                     "lanmanserver", "lanmanworkstation", "cryptsvc", "trustedinstaller",
+                     "wuauserv", "bits", "spooler", "audiosrv", "themes", "wlanSvc".lower(),
+                     "nlasvc", "netprofm", "usermanager", "wsearch", "defragsvc",
+                     "windefend", "securityhealthservice", "mpssvc", "bfe"}
+SVC = {}
+def _svc_public(r):
+    name = str(r.get("Name") or "")
+    return dict(name=name, display=str(r.get("DisplayName") or name),
+                state=str(r.get("State") or ""), start=str(r.get("StartMode") or ""),
+                path=str(r.get("PathName") or ""), desc=str(r.get("Description") or ""),
+                critical=name.lower() in CRITICAL_SERVICES)
+def api_services(q, b):
+    if DEMO:
+        rows = [
+            dict(Name="ExamplePhotoHelper", DisplayName="Example Photo Helper", State="Running",
+                 StartMode="Auto", PathName=r'"C:\Program Files\Example Photo Editor\helper.exe"',
+                 Description="Keeps Example Photo Editor up to date (demo)"),
+            dict(Name="Spooler", DisplayName="Print Spooler", State="Running", StartMode="Auto",
+                 PathName=r"C:\Windows\System32\spoolsv.exe", Description="Loads files to memory for later printing"),
+            dict(Name="OldToolbarSvc", DisplayName="Old Toolbar Service", State="Stopped",
+                 StartMode="Manual", PathName=r"C:\Program Files (x86)\Old Toolbar\svc.exe",
+                 Description="Leftover from Old Toolbar Helper (demo)"),
+        ]
+        items = [_svc_public(r) for r in rows]
+    else:
+        rows = ps_json("Get-CimInstance Win32_Service | ForEach-Object { [pscustomobject]@{ "
+                       "Name=$_.Name; DisplayName=$_.DisplayName; State=$_.State; StartMode=$_.StartMode; "
+                       "PathName=$_.PathName; Description=$_.Description } } | ConvertTo-Json -Compress", 90)
+        items = [_svc_public(r) for r in rows if r.get("Name")]
+        items.sort(key=lambda x: x["display"].lower())
+    SVC.clear(); SVC.update({i["name"].lower(): i for i in items})
+    return dict(items=items, admin=is_admin())
+def api_service_action(q, b):
+    name, action = str(b.get("name", "")), str(b.get("action", ""))
+    if not re.match(r"^[\w.\-$@ ]{1,80}$", name) or action not in ("start", "stop", "disable", "enable", "delete"):
+        return dict(ok=False, msg="That service action is not valid.")
+    if name.lower() in CRITICAL_SERVICES and action in ("stop", "disable", "delete"):
+        return dict(ok=False, msg="Windows needs this service, so Purge won't stop, disable or delete it.")
+    if DEMO:
+        return dict(ok=True, msg=f"Demo mode: would {action} {name}. Nothing was changed.")
+    if not is_admin():
+        return dict(ok=False, msg="Changing services needs administrator rights. Use the sidebar button to restart Purge as administrator.")
+    cmds = {"start": ["sc", "start", name], "stop": ["sc", "stop", name],
+            "disable": ["sc", "config", name, "start=", "disabled"],
+            "enable": ["sc", "config", name, "start=", "demand"],
+            "delete": ["sc", "delete", name]}
+    r = subprocess.run(cmds[action], capture_output=True, creationflags=CNW)
+    ok = r.returncode == 0
+    if ok:
+        add_history(dict(type="service", name=f"{action}: {name}", ok=True, size=0))
+    return dict(ok=ok, msg="" if ok else f"Windows returned code {r.returncode}.")
+
+# ---------------- junk cleaner ----------------
+# Review-before-delete only: scanning never deletes, cleaning only removes
+# the exact items the user ticked, and every path must sit inside an allowed
+# junk root (temp folders, shortcut folders, AppData empty folders).
+JUNK = {}
+def _junk_roots():
+    roots = []
+    for v in ("TEMP", "TMP"):
+        if env(v):
+            roots.append(os.path.normpath(env(v)))
+    windir = env("WINDIR") or r"C:\Windows"
+    roots.append(os.path.join(windir, "Temp"))
+    up = env("USERPROFILE")
+    for sub in ("Desktop", r"AppData\Roaming\Microsoft\Windows\Start Menu",
+                r"AppData\Roaming", r"AppData\Local"):
+        if up:
+            roots.append(os.path.join(up, sub))
+    pub = env("PUBLIC")
+    if pub:
+        roots += [os.path.join(pub, "Desktop"),
+                  os.path.join(env("ProgramData"), r"Microsoft\Windows\Start Menu")]
+    la = env("LOCALAPPDATA")
+    if la:
+        roots.append(os.path.join(la, r"Microsoft\Windows\Explorer"))
+    return [os.path.normcase(os.path.normpath(r)) for r in roots if r]
+def junk_path_ok(path):
+    n = os.path.normcase(os.path.normpath(str(path)))
+    if any(_within(s, n) or _within(n, s) for s in self_paths()):
+        return False
+    return any(_within(n, r) and n != r for r in _junk_roots())
+def _junk_scan_job(job):
+    items = []
+    def add(group, label, detail, path, size=0, checked=True, warn=""):
+        items.append(dict(id=str(len(items)), kind="junk", group=group, label=label,
+                          detail=detail, path=path, size=size, checked=checked, warn=warn))
+    now = time.time()
+    temp_dirs = []
+    for v in ("TEMP", "TMP"):
+        if env(v) and os.path.normpath(env(v)) not in temp_dirs:
+            temp_dirs.append(os.path.normpath(env(v)))
+    for td in temp_dirs:
+        try:
+            names = os.listdir(td)[:400]
+        except OSError:
+            continue
+        for name in names:
+            p = os.path.join(td, name)
+            try:
+                if now - os.path.getmtime(p) < 86400:  # keep today's temp files
+                    continue
+                add("Temporary files", name, p, p, dir_size(p, limit=3))
+            except OSError:
+                continue
+    wtemp = os.path.join(env("WINDIR") or r"C:\Windows", "Temp")
+    try:
+        for name in os.listdir(wtemp)[:200]:
+            p = os.path.join(wtemp, name)
+            try:
+                if now - os.path.getmtime(p) >= 7 * 86400:
+                    add("Windows temp", name, p, p, dir_size(p, limit=3), checked=False,
+                        warn="Needs administrator rights to remove")
+            except OSError:
+                continue
+    except OSError:
+        pass
+    # Broken shortcuts: ask Windows where each .lnk points.
+    try:
+        rows = ps_json("$sh=New-Object -ComObject WScript.Shell; "
+                       "@([Environment]::GetFolderPath('Desktop'),"
+                       "[Environment]::GetFolderPath('StartMenu'),"
+                       "[Environment]::GetFolderPath('CommonDesktopDirectory'),"
+                       "[Environment]::GetFolderPath('CommonStartMenu')) | ForEach-Object { "
+                       "Get-ChildItem $_ -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { "
+                       "$t=$sh.CreateShortcut($_.FullName).TargetPath; "
+                       "if($t -and -not (Test-Path $t)){ [pscustomobject]@{ p=$_.FullName; t=$t } } } } "
+                       "| ConvertTo-Json -Compress", 60)
+        for r in rows:
+            if r.get("p"):
+                add("Broken shortcuts", os.path.basename(r["p"]),
+                    f"Points to missing {r.get('t','')}", r["p"])
+    except Exception:
+        pass
+    for base_v in ("APPDATA", "LOCALAPPDATA"):
+        base = env(base_v)
+        if not base or not os.path.isdir(base):
+            continue
+        try:
+            for name in os.listdir(base)[:300]:
+                p = os.path.join(base, name)
+                try:
+                    if os.path.isdir(p) and not os.listdir(p):
+                        add("Empty folders", name, p, p)
+                except OSError:
+                    continue
+        except OSError:
+            pass
+    plan = uuid.uuid4().hex[:12]
+    JUNK[plan] = {i["id"]: i for i in items}
+    for old in list(JUNK)[:-8]:
+        JUNK.pop(old, None)
+    keep = ("id", "kind", "group", "label", "detail", "checked", "size", "warn")
+    JOBS[job] = dict(state="done", plan=plan, items=[{k: i[k] for k in keep} for i in items])
+def api_junk_scan(q, b):
+    if DEMO:
+        raw = [
+            ("Temporary files", "setup-cache-4821.tmp", r"C:\Users\you\AppData\Local\Temp\setup-cache-4821.tmp", 148_000_000, True, ""),
+            ("Temporary files", "old-installer-logs", r"C:\Users\you\AppData\Local\Temp\old-installer-logs", 12_000_000, True, ""),
+            ("Broken shortcuts", "Example Photo Editor.lnk", r"Points to missing C:\Program Files\Example Photo Editor\PhotoEditor.exe", 0, True, ""),
+            ("Empty folders", "ToolbarCo", r"C:\Users\you\AppData\Roaming\ToolbarCo", 0, True, ""),
+            ("Windows temp", "update-staging", r"C:\Windows\Temp\update-staging", 320_000_000, False, "Needs administrator rights to remove"),
+        ]
+        items = [dict(id=str(i), kind="junk", group=g, label=l, detail=d, size=sz, checked=c, warn=w)
+                 for i, (g, l, d, sz, c, w) in enumerate(raw)]
+        job = uuid.uuid4().hex
+        JOBS[job] = dict(state="done", plan="demo", items=items)
+        return dict(job=job)
+    return dict(job=new_job(_junk_scan_job))
+def api_junk_clean(q, b):
+    ids = [str(i) for i in b.get("ids", [])]
+    if DEMO:
+        job = uuid.uuid4().hex
+        JOBS[job] = dict(state="done", ok=len(ids), failed=0, freed=160_000_000)
+        return dict(job=job)
+    plan = JUNK.get(b.get("plan", ""), {})
+    def run(job):
+        ok = failed = freed = 0
+        for i in ids:
+            it = plan.get(i)
+            if not it or not junk_path_ok(it["path"]):
+                failed += 1
+                continue
+            try:
+                freed += dir_size(it["path"], limit=3)
+                if os.path.isdir(it["path"]) and not os.path.islink(it["path"]):
+                    shutil.rmtree(it["path"])
+                else:
+                    os.remove(it["path"])
+                ok += 1
+            except OSError:
+                failed += 1
+        add_history(dict(type="junk", name="Junk cleanup", ok=failed == 0, count=ok, size=freed))
+        JOBS[job] = dict(state="done", ok=ok, failed=failed, freed=freed)
+    return dict(job=new_job(run))
+
 # ---------------- API ----------------
 def api_apps(q, b):
-    return dict(apps=[public(a) for a in read_apps()], admin=is_admin())
+    if DEMO:
+        return dict(apps=[public(a) for a in demo_apps()], admin=False,
+                    version=VERSION, demo=True)
+    return dict(apps=[public(a) for a in read_apps()], admin=is_admin(), version=VERSION)
 
 
 def api_size(q, b):
@@ -2390,6 +2744,11 @@ def api_size(q, b):
 
 
 def api_uninstall(q, b):
+    if DEMO:
+        job = uuid.uuid4().hex
+        JOBS[job] = dict(state="done", removed=True, reboot=False,
+                         msg="Demo mode: simulated uninstall, nothing was removed.")
+        return dict(job=job)
     a = APPS.get(b.get("id", ""))
     if not a:
         return dict(error="That program is no longer in the list. Refresh and try again.")
@@ -2462,6 +2821,8 @@ def _startup_enabled(root, flag, name):
 
 
 def api_startup(q, b):
+    if DEMO:
+        return dict(items=[])
     out = []
     for idx, (hn, root, flag, scope) in enumerate(RUN_KEYS):
         try:
@@ -2531,7 +2892,7 @@ def api_startup_del(q, b):
 def api_settings(q, b):
     s = settings()
     if b:
-        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact"):
+        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact", "update_auto"):
             if k in b:
                 s[k] = bool(b[k])
         if b.get("theme") in THEMES:
@@ -2602,7 +2963,10 @@ ROUTES = {"/api/apps": api_apps, "/api/size": api_size, "/api/uninstall": api_un
           "/api/reg/ignored": api_reg_ignored, "/api/updates": api_updates,
           "/api/updates/remove": api_updates_remove, "/api/updates/open": api_updates_open,
           "/api/store": api_store, "/api/drivers": api_drivers, "/api/job_cancel": api_job_cancel, "/api/mode": api_mode, "/api/open_browser": api_open_browser,
-          "/api/save_csv": api_save_csv}
+          "/api/save_csv": api_save_csv, "/api/update_check": api_update_check,
+          "/api/open_releases": api_open_url, "/api/services": api_services,
+          "/api/service_action": api_service_action, "/api/junk/scan": api_junk_scan,
+          "/api/junk/clean": api_junk_clean}
 STATIC = {"/logo.png": ("logo.png", "image/png"), "/favicon.png": ("logo.png", "image/png")}
 
 
@@ -2648,7 +3012,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(UI_DIR, "index.html"), "r", encoding="utf-8") as f:
                 st = settings()  # theme is injected so the page never flashes the wrong colours
                 page = (f.read().replace("__TOKEN__", TOKEN)
-                        .replace("__THEME__", st.get("theme") if st.get("theme") in THEMES and st.get("theme") != "system" else "midnight")
+                        .replace("__THEME__", st.get("theme") if st.get("theme") in THEMES and st.get("theme") != "system" else "aurora")
                         .replace("__ACCENT__", st.get("accent", "crimson"))
                         .replace("__MOTION__", "on" if st.get("motion", True) else "off"))
                 return self.send(200, page, "text/html; charset=utf-8")
@@ -2678,6 +3042,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(png)
         fn = ROUTES.get(u.path)
+        if DEMO and u.path in _DESTRUCTIVE:
+            return self.send(200, demo_block())
         token = self.headers.get("X-Token") or q.get("t", [""])[0]
         if not fn or token != TOKEN:
             return self.send(404 if not fn else 403, "denied", "text/plain")
@@ -2777,6 +3143,22 @@ def run_native(url):
 
 def main():
     global MUTEX, PORT
+    if DEMO:
+        port = 0
+        for i, a in enumerate(sys.argv):
+            if a == "--port" and i + 1 < len(sys.argv):
+                port = int(sys.argv[i + 1])
+        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        PORT = srv.server_address[1]
+        print(f"Purge {VERSION} demo mode (nothing will be uninstalled or deleted)")
+        print(f"Open http://127.0.0.1:{PORT}/?t={TOKEN}", flush=True)
+        if "--browser" in sys.argv:
+            open_url(f"http://127.0.0.1:{PORT}/?t={TOKEN}")
+        try:
+            srv.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        return
     if (settings().get("always_admin") and not is_admin() and "--elevated" not in sys.argv
             and "--no-elevate" not in sys.argv and elevate_now()):
         return  # the elevated copy takes over (if the prompt is cancelled we carry on without admin)
