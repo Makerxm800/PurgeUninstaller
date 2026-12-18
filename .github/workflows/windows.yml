@@ -1,10 +1,16 @@
 name: Build Purge for Windows
 
-# Builds the Windows exes on a real Windows machine.
-# Nothing to install on your own PC and no batch files.
+# Builds the real Purge installer on Windows machines.
 #
-#  - Actions tab -> "Build Purge for Windows" -> "Run workflow" to get downloads
-#  - Push a tag like v1.0.0 and both zips are attached to a GitHub Release
+#  - Windows x64: for almost every PC
+#  - Windows x86: a small 32-bit build for low-end / older laptops
+#
+# Each build is a proper installer (Inno Setup) around a real installed
+# folder - never a single-file exe that extracts itself to a temp folder.
+# That temp-extraction behaviour is what made v1 look virus-like.
+#
+#  - Actions tab -> "Build Purge for Windows" -> "Run workflow" for downloads
+#  - Push a tag like v2.0.0 and the installers are attached to a Release
 
 on:
   push:
@@ -16,20 +22,47 @@ on:
 
 permissions:
   contents: write
-  checks: write
-  pull-requests: write
 
 jobs:
+  test-linux:
+    # Core logic + demo mode tests. Purge itself is a Windows app, but its
+    # safety rules, settings and update check are tested here on every push.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Demo mode smoke test
+        run: |
+          PURGE_DEMO=1 PURGE_DATA_DIR="$RUNNER_TEMP/purge-data" python purge.py --demo --port 8791 &
+          sleep 2
+          curl -fs "http://127.0.0.1:8791/logo.png" -o /dev/null
+          kill %1
+
   build:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            python-arch: x64
+            inno-define: ARCH_X64
+          - arch: x86
+            python-arch: x86
+            inno-define: ARCH_X86
     steps:
       - name: Check out the code
         uses: actions/checkout@v5
 
-      - name: Set up Python
+      - name: Set up Python (${{ matrix.arch }})
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+          architecture: ${{ matrix.python-arch }}
 
       - name: Install build tools
         run: |
@@ -37,77 +70,47 @@ jobs:
           python -m pip install "pyinstaller>=6.6" "pywebview>=5,<6"
           python -m pip freeze
 
-      - name: Build the folder version (fast start)
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build the app folder (onedir, never onefile)
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean Purge.spec 2>&1 | Tee-Object -FilePath folder-build.log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            $tail = (Get-Content folder-build.log -Tail 12) -join "%0A"
-            Write-Host "::error title=Folder build failed::$tail"
-            exit 1
-          }
+          python -m PyInstaller --noconfirm --clean Purge.spec 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "dist\Purge\Purge.exe")) { Write-Host "::error::dist\Purge\Purge.exe missing"; exit 1 }
+          if (-not (Test-Path "dist\Purge\_internal\ui\index.html")) { Write-Host "::error::UI files missing from build"; exit 1 }
+          Get-ChildItem dist\Purge | Select-Object Name, Length
 
-      - name: Build the single-file version
+      - name: Build the installer (Inno Setup)
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean Purge-onefile.spec 2>&1 | Tee-Object -FilePath single-build.log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            $tail = (Get-Content single-build.log -Tail 12) -join "%0A"
-            Write-Host "::error title=Single-file build failed::$tail"
-            exit 1
-          }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/D${{ matrix.inno-define }}" "installer\Purge.iss"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist\installer
 
-      - name: Package
+      - name: Package a portable folder zip too
         shell: pwsh
         run: |
-          Compress-Archive -Path dist\Purge -DestinationPath dist\Purge-folder.zip -Force
-          Compress-Archive -Path dist\Purge.exe -DestinationPath dist\Purge-single.zip -Force
-          Get-ChildItem dist
+          Compress-Archive -Path dist\Purge -DestinationPath "dist\Purge-${{ matrix.arch }}-portable.zip" -Force
 
-      - name: Report the error on the pull request
-        if: failure() && github.event_name == 'pull_request'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $log = @()
-          if (Test-Path folder-build.log) { $log += (Get-Content folder-build.log -Tail 40) }
-          if (Test-Path single-build.log) { $log += (Get-Content single-build.log -Tail 40) }
-          $body = "Build failed. Last lines:`n``````n" + ($log -join "`n") + "`n``````n"
-          $body | Out-File -FilePath err.txt -Encoding utf8
-          gh pr comment ${{ github.event.pull_request.number }} --body-file err.txt
-
-      - name: Save the build logs
+      - name: Save the build log
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: Purge-build-logs
-          path: |
-            folder-build.log
-            single-build.log
+          name: Purge-build-log-${{ matrix.arch }}
+          path: build.log
           if-no-files-found: ignore
 
-      - name: Verify the zips
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          foreach ($z in @("dist\Purge-folder.zip", "dist\Purge-single.zip")) {
-            $a = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $z))
-            Write-Host "== $z : $($a.Entries.Count) entries"
-            $a.Entries | Where-Object { $_.Name -match "^(Purge\.exe|index\.html|logo\.png)$" } |
-              ForEach-Object { Write-Host ("   {0,-40} {1,10:N0} bytes" -f $_.FullName, $_.Length) }
-            $a.Dispose()
-          }
-
-      - name: Keep the exes as downloadable files
+      - name: Keep the installer as a downloadable file
         uses: actions/upload-artifact@v5
         with:
-          name: Purge-windows
+          name: Purge-windows-${{ matrix.arch }}
           path: |
-            dist/Purge-folder.zip
-            dist/Purge-single.zip
+            dist/installer/*.exe
+            dist/Purge-${{ matrix.arch }}-portable.zip
           if-no-files-found: error
 
       - name: Publish a release when a version tag is pushed
@@ -116,18 +119,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The macOS workflow publishes to the same tag, so the release may
-          # already exist by the time this job finishes - upload to it instead
-          # of failing on "release already exists".
+          # The macOS workflow publishes to the same tag, and the x64/x86
+          # jobs race each other, so upload to the release if it exists.
+          assets=(dist/installer/*.exe "dist/Purge-${{ matrix.arch }}-portable.zip")
           if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" \
-              "dist/Purge-folder.zip#Purge (folder, fast start)" \
-              "dist/Purge-single.zip#Purge (single file)" \
-              --clobber
+            gh release upload "${{ github.ref_name }}" "${assets[@]}" --clobber
           else
-            gh release create "${{ github.ref_name }}" \
-              "dist/Purge-folder.zip#Purge (folder, fast start)" \
-              "dist/Purge-single.zip#Purge (single file)" \
-              --title "Purge ${{ github.ref_name }}" \
-              --generate-notes
+            gh release create "${{ github.ref_name }}" "${assets[@]}" \
+              --title "Purge ${{ github.ref_name }}" --generate-notes || \
+            gh release upload "${{ github.ref_name }}" "${assets[@]}" --clobber
           fi
