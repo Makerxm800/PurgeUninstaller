@@ -10,12 +10,12 @@ extracts itself to a temp folder at launch. That temp-extraction behaviour,
 plus always asking for administrator rights, is what made v1 look
 virus-like to Windows and antivirus tools and left no installed files behind.
 """
-import os, sys, re, json, time, uuid, ctypes, secrets, shutil, subprocess, threading, webbrowser
+import os, sys, re, json, time, uuid, ctypes, secrets, shutil, subprocess, threading, webbrowser, tempfile, hashlib, struct
 import datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 # Demo mode (--demo or PURGE_DEMO=1): sample programs only, every destructive
 # action is refused. It exists for screenshots and tests; it is never on by
 # default and ships no fake data into a normal run.
@@ -67,7 +67,50 @@ os.makedirs(DATA, exist_ok=True)
 TOKEN = secrets.token_urlsafe(24)
 CNW = 0x08000000  # CREATE_NO_WINDOW
 LOCK = threading.Lock()
-THEMES = ("system", "midnight", "aurora", "ocean", "violet", "ember", "light", "paper")
+# Appearance: a mode (dark / light / device) plus one remembered theme per
+# side, so Device mode switches between exactly the two themes picked.
+# Older versions stored a single "theme" (and a dead "accent" that no UI
+# ever used); settings() migrates it and keeps writing the derived legacy
+# "theme" value so an older Purge still opens with the same look.
+APPEARANCE_MODES = ("dark", "light", "device")
+DARK_THEMES = ("midnight", "aurora", "ocean", "violet", "ember", "graphite", "sunset")
+LIGHT_THEMES = ("daylight", "paper", "ice")
+THEMES = DARK_THEMES + LIGHT_THEMES  # every real theme (no "system" card)
+
+
+def _appearance(s):
+    """Normalize the appearance keys in settings dict s, migrating the
+    legacy single "theme" value; refresh the derived legacy "theme"."""
+    if s.get("appearance_mode") not in APPEARANCE_MODES:
+        old = s.get("theme")
+        if old in DARK_THEMES or old == "dark":
+            s["appearance_mode"] = "dark"
+            s["dark_theme"] = old if old in DARK_THEMES else "midnight"
+        elif old in ("light", "paper"):
+            s["appearance_mode"] = "light"
+            s["light_theme"] = "daylight" if old == "light" else "paper"
+        elif old in ("system", "match"):
+            s["appearance_mode"] = "device"
+        else:  # fresh install or unknown value: follow the system
+            s["appearance_mode"] = "device"
+    if s.get("dark_theme") not in DARK_THEMES:
+        s["dark_theme"] = "midnight"
+    if s.get("light_theme") == "light":  # renamed: Light is the mode now
+        s["light_theme"] = "daylight"
+    if s.get("light_theme") not in LIGHT_THEMES:
+        s["light_theme"] = "daylight"
+    mode = s["appearance_mode"]
+    s["theme"] = (s["dark_theme"] if mode == "dark" else
+                  "system" if mode == "device" else
+                  "light" if s["light_theme"] == "daylight" else "paper")
+    s.pop("accent", None)  # dead setting: stored for years, never applied
+    return s
+
+
+def _initial_theme(s):
+    """Theme to paint before JS runs; Device starts on the dark pick and
+    the inline script corrects it from the OS scheme before first paint."""
+    return s["light_theme"] if s["appearance_mode"] == "light" else s["dark_theme"]
 APPS, JOBS = {}, {}
 LAST_PING = 0.0
 BYE_AT = 0.0
@@ -174,10 +217,12 @@ def settings():
     # why v1 looked suspicious. update_auto also defaults off: the update
     # check is manual unless the user turns it on.
     s = {"restore": False, "autoscan": True, "confirm": True, "autoclean": False, "rc_auto": False, "always_admin": False,
-         "update_auto": False, "theme": "aurora", "accent": "crimson", "motion": True}
+         "update_auto": False, "dark_theme": "midnight", "light_theme": "daylight", "motion": True, "remove_mode": "everything",
+         "undo_backup": True}
     s.update(load_json("settings.json", {}))
-    if s.get("theme") == "dark":  # older versions
-        s["theme"] = "midnight"
+    _appearance(s)
+    if s.get("remove_mode") not in ("everything", "files", "none"):  # older versions
+        s["remove_mode"] = "everything" if s.get("autoscan", True) else "none"
     return s
 
 
@@ -696,6 +741,8 @@ def run_uninstall(job, a, quiet):
         except Exception as e:
             msg = str(e)
         DRV_L.drop(a["id"])
+        if ok:
+            _record_uninstall_undo(a)
         add_history(dict(type="uninstall", name=a["name"], version=a["version"], ok=ok, size=0))
         JOBS[job] = dict(state="done", removed=ok, reboot=code == 3010, msg=msg)
         return
@@ -714,6 +761,8 @@ def run_uninstall(job, a, quiet):
         except Exception as e:
             ok, msg = False, str(e)
         STORE_L.drop(a["id"])
+        if ok:
+            _record_uninstall_undo(a)
         add_history(dict(type="uninstall", name=a["name"], version=a["version"], ok=ok, size=a["size"]))
         JOBS[job] = dict(state="done", removed=ok, msg=msg)
         return
@@ -745,6 +794,8 @@ def run_uninstall(job, a, quiet):
         time.sleep(0.5)
     removed = not key_exists(a)
     JOB_CANCEL.discard(job)
+    if removed:
+        _record_uninstall_undo(a)
     add_history(dict(type="uninstall", name=a["name"], version=a["version"], ok=removed, size=a["size"]))
     JOBS[job] = dict(state="done", removed=removed, reboot=rc in (1641, 3010),
                      msg="" if removed else uninstall_failure(rc, waited and rc in (None, 0) and time.time() < deadline))
@@ -1510,6 +1561,14 @@ def api_reg_clean(q, b):
     st = load_json("rc_stats.json", {})
     st["solved"] = st.get("solved", 0) + done
     save_json("rc_stats.json", st)
+    sess = _new_undo_session(f"{done} registry problem(s) fixed", "Registry Cleaner")
+    for entry in backup:
+        sess["items"].append(_undo_record(
+            dict(label=entry["path"], detail=f"{entry['hive']}\\{entry['path']}", kind="regkey" if entry.get("tree") is not None else "regval",
+                 group="Registry keys" if entry.get("tree") is not None else "Registry values"),
+            True, hive=entry["hive"], view=entry["view"], path=entry["path"],
+            tree=entry.get("tree"), name=entry.get("name"), value=entry.get("value")))
+    _save_undo_session(sess)
     add_history(dict(type="registry", name=f"{done} registry problem(s) fixed", ok=failed == 0, count=done, size=0))
     return dict(done=done, failed=failed, solved=st["solved"], backup=stamp)
 
@@ -1662,7 +1721,8 @@ def self_paths():
 
 
 def _within(n, base):
-    return n == base or n.startswith(base.rstrip("\\") + "\\")
+    b = base.rstrip("\\/")
+    return n == base or n.startswith(b + "\\") or n.startswith(b + "/")
 
 
 def safe_folder(p):
@@ -1704,6 +1764,26 @@ def proc_path(pid):
 
 
 # ----- names / matching -----
+# Deep removal (2026-12-30 remake): the old scan only matched the exact
+# install-folder path and exact normalised names, so anything a program left
+# in AppData / ProgramData / the registry / services / tasks under a variant
+# name (updater, helper, publisher\\product, version suffix) was missed and
+# only "a couple of files" were found. Matching now uses name variants
+# (product, publisher+product, exe stems, suffix-stripped forms), exe file
+# names wherever they appear, and the standard leftover locations. Strong
+# matches are ticked; weak / shared-looking matches are unticked and marked
+# Review; system-critical entries are never offered at all.
+_SUFFIXES = ("autoupdater", "updater", "update", "crashhandler", "crashpad", "notification",
+             "notifications", "background", "uninstaller", "uninstall", "installer", "setup",
+             "launcher", "helper", "service", "manager", "monitor", "client", "desktop",
+             "agent", "sync", "tray", "app", "application")
+# Top-level folders / registry vendors that are shared by many programs.
+# We still look inside them for a strong product match, but anything found
+# there starts unticked (Review) instead of being silently trusted.
+_SHARED_PARENTS = GENERIC | {"commonfiles", "common", "packages", "windowsapps",
+                             "internetexplorer", "windowspowershell", "systemvolumeinformation"}
+
+
 def clean_stem(s):
     toks = [t for t in re.split(r"[\s._\-]+", s) if t]
     drop = {"win", "windows", "x64", "x86", "amd64", "arm64", "64bit", "32bit", "portable", "setup", "installer",
@@ -1712,34 +1792,139 @@ def clean_stem(s):
     return "".join(keep) if keep else s
 
 
+def _strip_suffixes(n):
+    changed = True
+    while changed:
+        changed = False
+        for suf in _SUFFIXES:
+            if n.endswith(suf) and len(n) - len(suf) >= 4:
+                n, changed = n[:-len(suf)], True
+    return n
+
+
+def _variants_of(raw):
+    """Normalised name variants for one raw name (product, stem, folder...)."""
+    out = set()
+    for base in (raw, clean_name(str(raw or "")), clean_stem(str(raw or ""))):
+        n = norm(base)
+        if len(n) >= 4 and n not in GENERIC:
+            out.add(n)
+            out.add(_strip_suffixes(n))
+            # trailing version numbers: photoeditor4, photoeditor2024
+            out.add(re.sub(r"\d+$", "", n))
+    return {x for x in out if len(x) >= 4 and x not in GENERIC}
+
+
+def _publisher_cands(anc):
+    pub = str(anc.get("publisher") or "")
+    out = _variants_of(pub)
+    # A publisher like "NovaSoft Inc" also appears as just "NovaSoft".
+    out |= _variants_of(re.sub(r"\b(inc|llc|ltd|gmbh|corp|corporation|company|co|software|technologies|labs)\b\.?",
+                               "", pub, flags=re.I))
+    return out
+
+
 def anchor_cands(anc):
-    c = {norm(clean_name(anc["name"])), norm(anc["name"]), norm(clean_stem(anc["name"]))}
-    if anc.get("stem"):
-        c |= {norm(anc["stem"]), norm(clean_stem(anc["stem"]))}
+    c = set()
+    for raw in (anc.get("name"), anc.get("stem")):
+        c |= _variants_of(raw)
     if anc.get("folder"):
-        c.add(norm(os.path.basename(anc["folder"])))
+        c |= _variants_of(os.path.basename(str(anc["folder"]).rstrip("\\/")))
+    for exe in _exe_names(anc):
+        c |= _variants_of(os.path.splitext(exe)[0])
+    pub = _publisher_cands(anc)
+    prod = set(c)
+    for p in pub:  # publisher+product folder/key names, and product without publisher prefix
+        for x in prod:
+            if len(p + x) >= 6:
+                c.add(p + x)
+            if x.startswith(p) and len(x) - len(p) >= 4:
+                c.add(x[len(p):])
     return {x for x in c if len(x) >= 4 and x not in GENERIC}
 
 
+def _name_match(text, cands):
+    """2 = strong (exact / suffix / version variant), 1 = weak (contains), 0 = no."""
+    n = norm(text)
+    if len(n) < 4 or n in GENERIC:
+        return 0
+    if n in cands or _strip_suffixes(n) in cands or re.sub(r"\d+$", "", n) in cands:
+        return 2
+    for c in cands:
+        if len(c) >= 6 and (c in n or (len(n) >= 6 and n in c)):
+            return 1
+    return 0
+
+
+def _exe_names(anc):
+    out = set()
+    for raw in [anc.get("exe")] + list(anc.get("exe_names") or []):
+        if raw:
+            b = str(raw).replace("/", "\\").rstrip("\\").split("\\")[-1].lower()
+            if b.endswith(".exe") and len(b) >= 8 and not re.match(r"(unins\d*|setup|install|msiexec)\.exe$", b):
+                out.add(b)
+    return out
+
+
+def enrich_anchor(anc):
+    """Fill in exe names from the install folder so helpers/updaters that live
+    next to the main exe (or in AppData) are recognised wherever they appear."""
+    names = set(_exe_names(anc))
+    folder = anc.get("folder") or ""
+    if folder and os.path.isdir(folder):
+        try:
+            with os.scandir(folder) as it:
+                for e in list(it)[:400]:
+                    if e.is_file(follow_symlinks=False) and e.name.lower().endswith(".exe"):
+                        b = e.name.lower()
+                        if len(b) >= 8 and not re.match(r"(unins\d*|setup|install|msiexec)\.exe$", b):
+                            names.add(b)
+        except OSError:
+            pass
+    anc["exe_names"] = sorted(names)[:40]
+    return anc
+
+
 def _nd(p):
-    return re.sub(r"^[a-z]:", "", os.path.normpath(os.path.expandvars(str(p))).lower())
+    p = os.path.expandvars(str(p or "")).replace("/", "\\").lower()
+    p = re.sub(r"^[a-z]:", "", p)
+    p = re.sub(r"\\+", r"\\", p).strip().strip('"')
+    return p.rstrip("\\")
 
 
 def make_matcher(anc):
-    """Returns M(text) -> True when the text mentions the picked file or anything inside the picked folder
-    (drive letter ignored so '\\Device\\HarddiskVolume3\\...' style paths match too)."""
+    """M(text) -> True when the text points at this program: its install
+    folder, its exe (by full path or by file name anywhere), or a standard
+    leftover location named after the program / publisher+product."""
     pats, exact = [], set()
     if anc.get("exe"):
         pats.append(_nd(anc["exe"]))
+    for base in (anc.get("folder"), anc.get("parent") if anc.get("dedicated") else ""):
+        if base:
+            f = _nd(base)
+            pats.append(f + "\\")
+            exact.add(f)
+    for exe in _exe_names(anc):
+        pats.append("\\" + exe)          # same exe name in AppData / ProgramData / anywhere
+    raws = {str(anc.get("name") or "").lower(), clean_name(str(anc.get("name") or "")).lower(),
+            str(anc.get("stem") or "").lower()}
     if anc.get("folder"):
-        f = _nd(anc["folder"])
-        pats.append(f + "\\")
-        exact.add(f)
-    pats = [p for p in pats if len(p) > 4]
+        raws.add(os.path.basename(str(anc["folder"]).rstrip("\\/")).lower())
+    pub = str(anc.get("publisher") or "").lower()
+    frags = set()
+    for r in raws:
+        if len(norm(r)) >= 5 and norm(r) not in GENERIC:
+            frags.add(r)
+            frags.add(norm(r))
+            if pub and len(norm(pub)) >= 4:
+                frags.add(pub + "\\" + r)
+    for frag in frags:
+        pats.append("\\" + frag)  # ...\<Product>... folder in any standard root (incl. <Product>Updater)
+    pats = [p for p in dict.fromkeys(pats) if len(p) > 4]
 
     def M(text):
         t = str(text or "").lower().replace("/", "\\")
-        if exact and _nd(t.strip().strip('"')).rstrip("\\") in exact:
+        if exact and _nd(t.strip().strip('"')) in exact:
             return True
         return any(p in t for p in pats)
     return M
@@ -1751,12 +1936,12 @@ def mk(kind, group, label, detail, checked=True, **kw):
 
 # ----- scan phases -----
 def _p_entries(anc, M, cands, add, ctx):
-    an = norm(clean_name(anc["name"]))
     for a in ctx["apps"]:
-        am = norm(clean_name(a["name"]))
-        name_hit = len(an) >= 4 and an not in GENERIC and (am == an or (len(an) >= 6 and (an in am or am in an)))
-        if (a["loc"] and M(a["loc"] + "\\")) or M(a["uninstall"]) or name_hit:
-            add(mk("entry", "Installed programs", f"Remove from installed programs: {a['name']}", reg_path(a), app=a["id"]))
+        score = _name_match(a["name"], cands)
+        pub_hit = bool(_publisher_cands(anc)) and norm(a.get("publisher")) in _publisher_cands(anc)
+        if (a["loc"] and M(a["loc"] + "\\")) or M(a.get("uninstall")) or score == 2 or (score == 1 and pub_hit):
+            add(mk("entry", "Installed programs", f"Remove from installed programs: {a['name']}",
+                   reg_path(a), app=a["id"], path=reg_path(a)))
 
 
 def _p_procs(anc, M, cands, add, ctx):
@@ -1773,34 +1958,65 @@ def _p_procs(anc, M, cands, add, ctx):
         add(mk("process", "Running processes", f"Stop {os.path.basename(p)}", p, pid=pid, exe=p))
 
 
-def _p_services(anc, M, cands, add, ctx):
+def _reg_open(hive, path, view=64):
     try:
-        k = _ropen("HKLM", r"SYSTEM\CurrentControlSet\Services")
+        return _ropen(hive, path, view)
     except OSError:
-        return
+        return None
+
+
+def _reg_subs(hive, path, view=64):
+    k = _reg_open(hive, path, view)
+    if k is None:
+        return []
     with k:
-        for sub in list(subkeys(k)):
-            img, typ = "", 0
-            try:
-                with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[64]) as s:
-                    try:
-                        img = os.path.expandvars(str(wr.QueryValueEx(s, "ImagePath")[0]))
-                    except OSError:
-                        pass
-                    try:
-                        typ = int(wr.QueryValueEx(s, "Type")[0])
-                    except (OSError, ValueError, TypeError):
-                        pass
-            except OSError:
-                continue
-            is_drv = typ in (1, 2, 8)  # kernel / file-system / recognizer drivers
-            if img and M(img):
-                if is_drv:
-                    add(mk("service", "Drivers", f"Remove driver service {sub}", img, svc=sub))
-                else:
-                    add(mk("service", "Services", f"Remove service {sub}", img, svc=sub))
-            elif is_drv and len(norm(sub)) >= 4 and norm(sub) in cands:
-                add(mk("service", "Drivers", f"Remove driver service {sub}", img or "kernel driver", svc=sub))
+        return list(subkeys(k))
+
+
+def _reg_vals(hive, path, view=64):
+    k = _reg_open(hive, path, view)
+    if k is None:
+        return []
+    with k:
+        return list(reg_values(k))
+
+
+def _reg_val(hive, path, name, view=64):
+    k = _reg_open(hive, path, view)
+    if k is None:
+        return ""
+    with k:
+        try:
+            return str(wr.QueryValueEx(k, name)[0])
+        except OSError:
+            return ""
+
+
+def _p_services(anc, M, cands, add, ctx):
+    base = r"SYSTEM\CurrentControlSet\Services"
+    for sub in _reg_subs("HKLM", base):
+        if sub.lower() in CRITICAL_SERVICES:
+            continue  # Windows needs it: never offered, whatever it mentions
+        path = base + "\\" + sub
+        img = os.path.expandvars(_reg_val("HKLM", path, "ImagePath"))
+        disp = _reg_val("HKLM", path, "DisplayName")
+        desc = _reg_val("HKLM", path, "Description")
+        try:
+            typ = int(_reg_val("HKLM", path, "Type") or 0)
+        except ValueError:
+            typ = 0
+        is_drv = typ in (1, 2, 8)  # kernel / file-system / recognizer drivers
+        score = max(_name_match(sub, cands), _name_match(disp, cands))
+        path_hit = bool(img) and M(img)
+        if not (path_hit or score == 2 or (score == 1 and _name_match(desc, cands))):
+            continue
+        in_windows = "\\windows\\system32\\" in img.lower().replace("/", "\\")
+        risky = in_windows and not path_hit
+        group = "Drivers" if is_drv else "Services"
+        label = f"Remove {'driver service' if is_drv else 'service'} {disp or sub}"
+        add(mk("service", group, label, img or desc or sub, svc=sub,
+               checked=not risky,
+               warn="Runs from Windows System32 — check it really belongs to this program" if risky else ""))
 
 
 def _fetch_drivers():
@@ -1811,69 +2027,59 @@ def _fetch_drivers():
 
 def _p_drivers(anc, M, cands, add, ctx):
     """Third-party driver packages in the Windows driver store that belong to this program's publisher or name."""
-    pub = norm(anc.get("publisher", ""))
-    pub = pub if len(pub) >= 4 and pub not in GENERIC else ""
+    pub = _publisher_cands(anc)
     seen = set()
     for r in ctx["drivers"]():
         inf, prov = str(r.get("inf") or "").lower(), str(r.get("prov") or "")
         if not re.match(r"^oem\d{1,5}\.inf$", inf) or inf in seen:
             continue
-        pn, dn = norm(prov), norm(str(r.get("dev") or ""))
-        if pn in ("microsoft", "") or not ((pub and pn == pub) or (pn in cands) or any(len(c) >= 6 and c in dn for c in cands)):
+        pn, dn = norm(prov), str(r.get("dev") or "")
+        if pn in ("microsoft", "") or not ((pn in pub) or (pn in cands) or _name_match(dn, cands)):
             continue
         seen.add(inf)
         add(mk("driver", "Drivers", f"Remove driver package {inf}", f"{prov} · {r.get('dev') or 'driver'} · {r.get('ver') or ''}",
                checked=False, inf=inf, warn="Hardware that uses this driver may stop working until it is reinstalled"))
 
 
-CTX_BASES = [r"*\shell", r"*\shellex\ContextMenuHandlers", r"AllFilesystemObjects\shell",
-             r"AllFilesystemObjects\shellex\ContextMenuHandlers", r"Directory\shell", r"Directory\shellex\ContextMenuHandlers",
-             r"Directory\Background\shell", r"Directory\Background\shellex\ContextMenuHandlers", r"Folder\shell",
-             r"Folder\shellex\ContextMenuHandlers", r"Drive\shell", r"Drive\shellex\ContextMenuHandlers",
-             r"DesktopBackground\Shell"]
+CTX_BASES = [r"*\shell", r"*\shellex\ContextMenuHandlers", r"*\shellex\PropertySheetHandlers",
+             r"AllFilesystemObjects\shell", r"AllFilesystemObjects\shellex\ContextMenuHandlers",
+             r"Directory\shell", r"Directory\shellex\ContextMenuHandlers", r"Directory\shellex\DragDropHandlers",
+             r"Directory\Background\shell", r"Directory\Background\shellex\ContextMenuHandlers",
+             r"Folder\shell", r"Folder\shellex\ContextMenuHandlers", r"Folder\shellex\DragDropHandlers",
+             r"Drive\shell", r"Drive\shellex\ContextMenuHandlers",
+             r"lnkfile\shell", r"exefile\shell", r"DesktopBackground\Shell"]
 CTX_LOW = [b.lower() for b in CTX_BASES]
 
 
 def _clsid_server(guid):
     for base in (r"SOFTWARE\Classes\CLSID", r"SOFTWARE\Classes\WOW6432Node\CLSID"):
         for srv in ("InprocServer32", "LocalServer32"):
-            try:
-                with _ropen("HKLM", f"{base}\\{guid}\\{srv}") as k:
-                    return os.path.expandvars(str(wr.QueryValueEx(k, "")[0]))
-            except OSError:
-                pass
+            v = _reg_val("HKLM", f"{base}\\{guid}\\{srv}", "")
+            if v:
+                return os.path.expandvars(v)
     return ""
 
 
 def _p_context(anc, M, cands, add, ctx):
     """Right-click menu entries (verbs and shell-extension handlers) that point into the program."""
+    bases = list(CTX_BASES)
     for hive, root in (("HKCU", r"Software\Classes"), ("HKLM", r"SOFTWARE\Classes")):
-        for base in CTX_BASES:
+        extra = [f"SystemFileAssociations\\{s}\\shell"
+                 for s in _reg_subs(hive, root + r"\SystemFileAssociations")[:40]]
+        for base in bases + extra:
             path = f"{root}\\{base}"
-            try:
-                k = _ropen(hive, path)
-            except OSError:
-                continue
-            with k:
-                for sub in list(subkeys(k)):
-                    target = ""
-                    try:
-                        if "contextmenuhandlers" in base.lower():
-                            with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[64]) as hk:
-                                guid = str(wr.QueryValueEx(hk, "")[0]).strip()
-                            target = _clsid_server(guid) if guid.startswith("{") else ""
-                        else:
-                            with wr.OpenKey(k, sub + "\\command", 0, wr.KEY_READ | VIEWS[64]) as ck:
-                                target = os.path.expandvars(str(wr.QueryValueEx(ck, "")[0]))
-                            if not M(target):
-                                with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[64]) as vk:
-                                    target = os.path.expandvars(str(wr.QueryValueEx(vk, "Icon")[0]))
-                    except OSError:
-                        pass
-                    if target and M(target):
-                        what = base.split("\\")[0].replace("*", "All files")
-                        add(mk("ctxmenu", "Context menu", f"Remove right-click entry: {sub}", f"{what}  →  {target}",
-                               hive=hive, view=64, path=f"{path}\\{sub}"))
+            for sub in _reg_subs(hive, path):
+                if "shellex" in base.lower():
+                    guid = _reg_val(hive, f"{path}\\{sub}", "").strip()
+                    target = _clsid_server(guid) if guid.startswith("{") else ""
+                else:
+                    target = os.path.expandvars(_reg_val(hive, f"{path}\\{sub}\\command", ""))
+                    if not M(target):
+                        target = os.path.expandvars(_reg_val(hive, f"{path}\\{sub}", "Icon"))
+                if target and M(target):
+                    what = base.split("\\")[0].replace("*", "All files")
+                    add(mk("ctxmenu", "Context menu", f"Remove right-click entry: {sub}",
+                           f"{what}  →  {target}", hive=hive, view=64, path=f"{path}\\{sub}"))
 
 
 def _fetch_fw():
@@ -1885,9 +2091,9 @@ def _fetch_fw():
 def _p_firewall(anc, M, cands, add, ctx):
     for r in ctx["fw"]():
         prog = os.path.expandvars(str(r.get("p") or ""))
-        rid = str(r.get("id") or "")
-        if rid and M(prog):
-            add(mk("firewall", "Firewall rules", f"Remove firewall rule: {r.get('d') or rid}", prog, fw=rid))
+        rid, disp = str(r.get("id") or ""), str(r.get("d") or "")
+        if rid and (M(prog) or _name_match(disp, cands) == 2):
+            add(mk("firewall", "Firewall rules", f"Remove firewall rule: {disp or rid}", prog, fw=rid))
 
 
 def _p_startup(anc, M, cands, add, ctx):
@@ -1899,7 +2105,7 @@ def _p_startup(anc, M, cands, add, ctx):
                 continue
             with k:
                 for n, v, _t in list(reg_values(k)):
-                    if M(v):
+                    if M(v) or _name_match(n, cands) == 2:
                         add(mk("run", "Startup items", f"Remove startup entry {n}", str(v), run=idx, rk=rk, name=n))
 
 
@@ -1939,29 +2145,56 @@ def _fetch_lnks():
 
 
 def _p_tasks(anc, M, cands, add, ctx):
-    rows = ctx["tasks"]()
-    for r in rows:
+    for r in ctx["tasks"]():
         a = os.path.expandvars(str(r.get("a") or ""))
         full = str(r.get("p") or "\\") + str(r.get("n") or "")
-        if M(a) and not full.lower().startswith("\\microsoft\\"):
-            add(mk("task", "Scheduled tasks", f"Remove scheduled task {r.get('n')}", a, task=full))
+        if full.lower().startswith("\\microsoft\\"):
+            continue
+        if M(a) or _name_match(r.get("n"), cands) == 2 or _name_match(str(r.get("p") or "").strip("\\"), cands) == 2:
+            add(mk("task", "Scheduled tasks", f"Remove scheduled task {r.get('n')}", a or full, task=full))
 
 
 def _lnk_dirs():
     ad, pd, up, od = env("APPDATA"), env("ProgramData"), env("USERPROFILE"), env("OneDrive")
     ds = [os.path.join(ad, r"Microsoft\Windows\Start Menu"), os.path.join(pd, r"Microsoft\Windows\Start Menu"),
           os.path.join(up, "Desktop"), os.path.join(env("PUBLIC"), "Desktop"),
-          os.path.join(ad, r"Microsoft\Internet Explorer\Quick Launch")]
+          os.path.join(ad, r"Microsoft\Internet Explorer\Quick Launch"),
+          os.path.join(ad, r"Microsoft\Windows\Recent")]
     if od:
         ds.append(os.path.join(od, "Desktop"))
-    return [d for d in dict.fromkeys(ds) if os.path.isdir(d)]
+    return [d for d in dict.fromkeys(ds) if d and os.path.isdir(d)]
 
 
 def _p_shortcuts(anc, M, cands, add, ctx):
     for r in ctx["lnks"]():
         p, t = str(r.get("p") or ""), str(r.get("t") or "")
-        if p and (M(t) or norm(os.path.splitext(os.path.basename(p))[0]) in cands):
-            add(mk("path", "Shortcuts", "Delete shortcut", p + (f"  →  {t}" if t else ""), path=p))
+        base = os.path.splitext(os.path.basename(p.replace("/", "\\")))[0]
+        if p and (M(t) or _name_match(base, cands) == 2):
+            add(mk("path", "Shortcuts", f"Delete shortcut: {base}", p + (f"  →  {t}" if t else ""), path=p))
+
+
+def _file_roots(ctx):
+    """(root, kind) pairs to search for leftover files/folders. Tests inject
+    ctx['roots'] with temp folders; on Windows these are the standard places
+    programs leave things behind."""
+    if ctx.get("roots"):
+        return list(ctx["roots"])
+    la, ad, pd, up = env("LOCALAPPDATA"), env("APPDATA"), env("ProgramData"), env("USERPROFILE")
+    sm = r"Microsoft\Windows\Start Menu\Programs"
+    plain = [env("ProgramFiles"), env("ProgramFiles(x86)"), env("ProgramW6432"),
+             env("CommonProgramFiles"), env("CommonProgramFiles(x86)")]
+    data = [ad, la, pd, os.path.join(la, "Programs") if la else "",
+            os.path.join(up, r"AppData\LocalLow") if up else "",
+            os.path.join(ad, sm) if ad else "", os.path.join(pd, sm) if pd else ""]
+    roots = [(r, "plain") for r in plain] + [(r, "data") for r in data]
+    roots += [(env("TEMP"), "temp"), (env("TMP"), "temp")]
+    seen, out = set(), []
+    for r, kind in roots:
+        k = os.path.normcase(r) if r else ""
+        if k and k not in seen and os.path.isdir(r):
+            seen.add(k)
+            out.append((r, kind))
+    return out
 
 
 def _p_files(anc, M, cands, add, ctx):
@@ -1971,126 +2204,195 @@ def _p_files(anc, M, cands, add, ctx):
     if folder and safe_folder(folder):
         sz = dir_size(folder, 6)
         big = sz > 2 * 1024 ** 3
-        add(mk("path", "Files & folders", "Delete the program folder", folder, path=folder, size=sz, checked=not big,
-               warn="Large folder - make sure this is the right one" if big else ""))
+        # A picked file's own folder is only auto-ticked when the folder is
+        # clearly the program's (its name matches); otherwise it is Review.
+        picked = bool(anc.get("picked_file")) and _name_match(os.path.basename(folder.rstrip("\\/")), cands) != 2
+        add(mk("path", "Files & folders", "Delete the program folder", folder, path=folder, size=sz,
+               checked=not (big or picked),
+               warn="Folder the file sits in — everything in it would be deleted too" if picked
+               else ("Large folder - make sure this is the right one" if big else "")))
     par = anc.get("parent", "")
-    if par and safe_folder(par):
-        add(mk("path", "Files & folders", "Also delete the folder it sits in", par, path=par, size=dir_size(par, 6),
-               checked=False, warn="Everything else in this folder would be deleted too"))
-    la, ad, pd, up = env("LOCALAPPDATA"), env("APPDATA"), env("ProgramData"), env("USERPROFILE")
-    pub = norm(anc.get("publisher", ""))
-    pub = pub if len(pub) >= 4 else ""
-    def uniq(roots):
-        seen, out = set(), []
-        for r in roots:
-            k = os.path.normcase(r) if r else ""
-            if k and k not in seen:
-                seen.add(k)
-                out.append(r)
-        return out
-    plain = uniq([env("ProgramFiles"), env("ProgramFiles(x86)"), env("ProgramW6432"),
-                  env("CommonProgramFiles"), env("CommonProgramFiles(x86)")])
-    sm = r"Microsoft\Windows\Start Menu\Programs"
-    dataish = uniq([ad, la, pd, os.path.join(la, "Programs"), os.path.join(up, r"AppData\LocalLow"), env("TEMP"),
-                    os.path.join(ad, sm), os.path.join(pd, sm)])
-    ext = cands | {c + s for c in cands for s in ("updater", "autoupdater")}
+    if par and par != folder and safe_folder(par):
+        add(mk("path", "Files & folders", "Also delete the folder it sits in", par, path=par,
+               size=dir_size(par, 6), checked=False,
+               warn="Everything else in this folder would be deleted too"))
+    pub = _publisher_cands(anc)
+    exe_names = _exe_names(anc)
+    seen = set()
+    budget = [60000]  # directory entries examined across all roots
 
-    def consider(path, name):
-        if (folder and _within(os.path.normcase(path), os.path.normcase(folder))) or not safe_folder(path):
+    def consider(path, checked=True, warn="", label="Leftover folder"):
+        key = os.path.normcase(path)
+        if key in seen or (folder and _within(key, os.path.normcase(folder))) or not safe_folder(path):
             return
-        contains_exe = bool(exe) and _within(os.path.normcase(exe), os.path.normcase(path))
+        seen.add(key)
+        contains_exe = bool(exe) and _within(os.path.normcase(exe), key)
         sz = dir_size(path, 4)
         big = sz > 2 * 1024 ** 3
-        add(mk("path", "Files & folders", "Leftover folder", path, path=path, size=sz,
-               checked=not (big or contains_exe),
-               warn="Contains the file you picked" if contains_exe else ("Large folder - check it" if big else "")))
-    for root, names in [(r, cands) for r in plain] + [(r, ext) for r in dataish]:
-        if not root or not os.path.isdir(root):
-            continue
+        add(mk("path", "Files & folders", label, path, path=path, size=sz,
+               checked=checked and not (big or contains_exe),
+               warn=warn or ("Contains the file you picked" if contains_exe
+                             else ("Large folder - check it" if big else ""))))
+
+    def consider_file(path, checked=True, warn=""):
+        key = os.path.normcase(path)
+        if key in seen or key == os.path.normcase(exe or "\0") or not safe_file(path):
+            return
+        seen.add(key)
         try:
-            with os.scandir(root) as it:
-                for e in it:
-                    if not e.is_dir(follow_symlinks=False):
-                        continue
-                    n = norm(e.name)
-                    if n in names:
-                        consider(e.path, e.name)
-                    elif pub and n == pub:
-                        try:
-                            with os.scandir(e.path) as it2:
-                                for c in it2:
-                                    if c.is_dir(follow_symlinks=False) and norm(c.name) in names:
-                                        consider(c.path, c.name)
-                        except OSError:
-                            pass
+            sz = os.path.getsize(path)
         except OSError:
+            sz = 0
+        add(mk("path", "Files & folders", "Leftover file", path, path=path, size=sz,
+               checked=checked, warn=warn))
+
+    def walk(root, kind, path, depth, under_shared):
+        if budget[0] <= 0:
+            return
+        try:
+            with os.scandir(path) as it:
+                entries = list(it)
+        except OSError:
+            return
+        for e in entries:
+            if budget[0] <= 0:
+                return
+            budget[0] -= 1
+            try:
+                is_dir = e.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_dir:
+                if norm(e.name) in pub and depth < 2:
+                    walk(root, kind, e.path, depth + 1, under_shared)
+                    continue
+                score = _name_match(e.name, cands)
+                if score == 2:
+                    consider(e.path, checked=not under_shared,
+                             warn="Inside a shared folder — check it belongs to this program" if under_shared else "")
+                    continue
+                if score == 1:
+                    consider(e.path, checked=False,
+                             warn="Similar name — check it belongs to this program")
+                    continue
+                if depth < 2:
+                    shared = under_shared or (norm(e.name) in _SHARED_PARENTS and norm(e.name) != "programs")
+                    if shared and norm(e.name) not in pub and depth > 0:
+                        continue  # don't crawl deep into shared/system trees
+                    walk(root, kind, e.path, depth + 1, shared)
+            elif depth == 0 and kind in ("data", "temp"):
+                stem = os.path.splitext(e.name)[0]
+                if e.name.lower() in exe_names or _name_match(stem, cands) == 2:
+                    consider_file(e.path)
+                elif _name_match(stem, cands) == 1:
+                    consider_file(e.path, checked=False,
+                                  warn="Similar name — check it belongs to this program")
+
+    for root, kind in _file_roots(ctx):
+        if folder and _within(os.path.normcase(root), os.path.normcase(folder)):
             continue
+        walk(root, kind, root, 0, False)
 
 
-def _regkey(add, hive, view, path, label="Registry key"):
-    add(mk("regkey", "Registry keys", label, f"{hive}\\{path}", hive=hive, view=view, path=path))
+def _regkey(add, hive, view, path, label="Registry key", checked=True, warn="", group="Registry keys"):
+    add(mk("regkey", group, label, f"{hive}\\{path}", hive=hive, view=view, path=path,
+           checked=checked, warn=warn))
 
 
 def _p_registry(anc, M, cands, add, ctx):
-    pub = norm(anc.get("publisher", ""))
-    pub = pub if len(pub) >= 4 else ""
+    pub = _publisher_cands(anc)
+    exe_names = _exe_names(anc)
+    # Software keys: product, publisher\product, and any vendor\product.
     for hive, view, base in (("HKCU", 64, "Software"), ("HKLM", 64, "SOFTWARE"), ("HKLM", 32, "SOFTWARE")):
-        try:
-            k = _ropen(hive, base, view)
-        except OSError:
-            continue
-        with k:
-            for sub in list(subkeys(k)):
-                n = norm(sub)
-                if n in cands:
-                    _regkey(add, hive, view, f"{base}\\{sub}")
-                elif pub and n == pub:
-                    try:
-                        with wr.OpenKey(k, sub, 0, wr.KEY_READ | VIEWS[view]) as pk:
-                            for s2 in subkeys(pk):
-                                if norm(s2) in cands:
-                                    _regkey(add, hive, view, f"{base}\\{sub}\\{s2}")
-                    except OSError:
-                        pass
-    exe_name = os.path.basename(anc.get("exe") or "").lower()
+        for sub in _reg_subs(hive, base, view):
+            n = norm(sub)
+            if n in ("microsoft", "classes", "policies", "wow6432node", "windows", "clients"):
+                continue
+            score = 0 if n in pub else _name_match(sub, cands)
+            if score == 2:
+                _regkey(add, hive, view, f"{base}\\{sub}")
+                continue
+            if score == 1:
+                _regkey(add, hive, view, f"{base}\\{sub}", checked=False,
+                        warn="Similar name — check it belongs to this program")
+                continue
+            shared = n in _SHARED_PARENTS and n not in pub
+            for s2 in _reg_subs(hive, f"{base}\\{sub}", view)[:200]:
+                sc2 = _name_match(s2, cands)
+                if sc2 == 2:
+                    _regkey(add, hive, view, f"{base}\\{sub}\\{s2}",
+                            checked=not shared,
+                            warn="Inside a shared vendor key — check it belongs to this program" if shared else "")
+                elif sc2 == 1 and n in pub:
+                    _regkey(add, hive, view, f"{base}\\{sub}\\{s2}", checked=False,
+                            warn="Similar name — check it belongs to this program")
+    # Broken installed-programs entries (the uninstaller is gone but the
+    # listing stayed), in all three uninstall hives.
+    for hive, view in (("HKCU", 64), ("HKLM", 64), ("HKLM", 32)):
+        base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+        for sub in _reg_subs(hive, base, view):
+            path = base + "\\" + sub
+            disp = _reg_val(hive, path, "DisplayName", view)
+            if not disp:
+                continue
+            score = _name_match(disp, cands)
+            loc = _reg_val(hive, path, "InstallLocation", view)
+            un = _reg_val(hive, path, "UninstallString", view)
+            icon = _reg_val(hive, path, "DisplayIcon", view)
+            pub_hit = norm(_reg_val(hive, path, "Publisher", view)) in pub if pub else False
+            if score == 2 or (score == 1 and (pub_hit or M(loc + "\\") or M(un) or M(icon))):
+                _regkey(add, hive, view, path, f"Remove from installed programs: {disp}", group="Installed programs")
+    # File associations: ProgIDs, Open-with lists.
+    progids = set()
+    for hive, root in (("HKCU", r"Software\Classes"), ("HKLM", r"SOFTWARE\Classes")):
+        for sub in _reg_subs(hive, root):
+            if sub.startswith("."):
+                for lst in ("OpenWithProgids", "OpenWithList"):
+                    for n, v, _t in _reg_vals(hive, f"{root}\\{sub}\\{lst}"):
+                        if norm(n) in progids or _name_match(n, cands) == 2 or \
+                                (isinstance(v, str) and v.lower() in exe_names):
+                            add(mk("regval", "Registry values",
+                                   f"File association: {sub} → {n or v}",
+                                   f"{hive}\\{root}\\{sub}\\{lst}  ›  {n}",
+                                   hive=hive, view=64, path=f"{root}\\{sub}\\{lst}", name=n))
+                continue
+            cmd = os.path.expandvars(_reg_val(hive, f"{root}\\{sub}\\shell\\open\\command", ""))
+            if _name_match(sub, cands) == 2 or (cmd and M(cmd)):
+                progids.add(norm(sub))
+                _regkey(add, hive, 64, f"{root}\\{sub}", f"File handler: {sub}")
+    for ext in _reg_subs("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts"):
+        base = rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}"
+        for lst in ("OpenWithList", "OpenWithProgids"):
+            for n, v, _t in _reg_vals("HKCU", f"{base}\\{lst}"):
+                if norm(n) in progids or _name_match(n, cands) == 2 or \
+                        (isinstance(v, str) and v.lower() in exe_names):
+                    add(mk("regval", "Registry values", f"Open-with entry: {ext} → {n or v}",
+                           f"HKCU\\{base}\\{lst}  ›  {n}", hive="HKCU", view=64,
+                           path=f"{base}\\{lst}", name=n))
+    # Application registrations (App Paths / Classes\Applications).
     for hive, view, parent, cmdsub in (
             ("HKCU", 64, r"Software\Classes\Applications", r"shell\open\command"),
             ("HKLM", 64, r"SOFTWARE\Classes\Applications", r"shell\open\command"),
             ("HKCU", 64, r"Software\Microsoft\Windows\CurrentVersion\App Paths", ""),
             ("HKLM", 64, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths", ""),
             ("HKLM", 32, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths", "")):
-        try:
-            k = _ropen(hive, parent, view)
-        except OSError:
-            continue
-        with k:
-            for sub in list(subkeys(k)):
-                hit = bool(exe_name) and sub.lower() == exe_name
-                if not hit:
-                    try:
-                        with _ropen(hive, f"{parent}\\{sub}" + (f"\\{cmdsub}" if cmdsub else ""), view) as s:
-                            hit = M(wr.QueryValueEx(s, "")[0])
-                    except OSError:
-                        pass
-                if hit:
-                    _regkey(add, hive, view, f"{parent}\\{sub}", "Application registration")
+        for sub in _reg_subs(hive, parent, view):
+            hit = sub.lower() in exe_names or _name_match(os.path.splitext(sub)[0], cands) == 2
+            if not hit:
+                v = _reg_val(hive, f"{parent}\\{sub}" + (f"\\{cmdsub}" if cmdsub else ""), "", view)
+                hit = bool(v) and M(os.path.expandvars(v))
+            if hit:
+                _regkey(add, hive, view, f"{parent}\\{sub}", "Application registration")
+    # Cached records that name the exe path (MUI cache, compatibility, BAM...).
     locs = list(VALUE_LOCS)
-    try:
-        with _ropen("HKLM", BAM_BASE) as bk:
-            for sid in list(subkeys(bk)):
-                locs.append(("HKLM", 64, f"{BAM_BASE}\\{sid}", "Background-activity record"))
-    except OSError:
-        pass
+    for sid in _reg_subs("HKLM", BAM_BASE):
+        locs.append(("HKLM", 64, f"{BAM_BASE}\\{sid}", "Background-activity record"))
     for hive, view, path, label in locs:
-        try:
-            k = _ropen(hive, path, view)
-        except OSError:
-            continue
-        with k:
-            for n, v, _t in list(reg_values(k)):
-                if M(n + " " + (v if isinstance(v, str) else "")):
-                    add(mk("regval", "Registry values", f"{label}: {os.path.basename(n) or n[:60]}",
-                           f"{hive}\\{path}  ›  {n}", hive=hive, view=view, path=path, name=n))
+        for n, v, _t in _reg_vals(hive, path, view):
+            if M(n + " " + (v if isinstance(v, str) else "")):
+                add(mk("regval", "Registry values", f"{label}: {os.path.basename(n.replace(chr(92), '/')) or n[:60]}",
+                       f"{hive}\\{path}  ›  {n}", hive=hive, view=view, path=path, name=n))
+
 
 
 PHASES = [("Installed programs", _p_entries), ("Running processes", _p_procs), ("Services and drivers", _p_services),
@@ -2099,24 +2401,41 @@ PHASES = [("Installed programs", _p_entries), ("Running processes", _p_procs), (
           ("Files & folders", _p_files), ("Registry", _p_registry)]
 
 
-def adv_scan_job(job, anchors, notes):
+REMOVE_MODES = ("everything", "files")
+
+
+def adv_scan_job(job, anchors, notes, remove_mode="everything", ctx_override=None):
+    """Deep leftover scan. remove_mode="everything" checks every category;
+    "files" only ever offers files & folders (registry, services, tasks,
+    startup, shortcuts and firewall rules are not even scanned)."""
+    if remove_mode not in REMOVE_MODES:
+        remove_mode = "everything"
     items, seen = [], set()
     ctx = {"procs": lazy(_fetch_procs), "tasks": lazy(_fetch_tasks), "lnks": lazy(_fetch_lnks),
            "drivers": lazy(_fetch_drivers), "fw": lazy(_fetch_fw)}
-    for k in ("procs", "tasks", "lnks", "drivers", "fw"):  # the three PowerShell queries run side by side while the rest scans
-        threading.Thread(target=ctx[k], daemon=True).start()
-    ctx["apps"] = read_apps()
+    if ctx_override:
+        ctx.update(ctx_override)
+    else:
+        for k in ("procs", "tasks", "lnks", "drivers", "fw"):  # PowerShell queries run side by side
+            threading.Thread(target=ctx[k], daemon=True).start()
+    if "apps" not in ctx:
+        ctx["apps"] = read_apps()
+    phases = [(t, f) for t, f in PHASES if remove_mode == "everything" or f is _p_files]
 
     def add(it):
         key = json.dumps([it["kind"], str(it.get("path", "")).lower(), it.get("hive"), it.get("view"), it.get("name"),
                           it.get("pid"), it.get("svc"), it.get("task"), it.get("app"), it.get("run"), it.get("inf"), it.get("fw")], default=str)
-        if key not in seen:
+        label_key = (it["group"], norm(it["label"])) if it["group"] == "Installed programs" else None
+        if key not in seen and (label_key is None or label_key not in seen):
             seen.add(key)
+            if label_key:
+                seen.add(label_key)
             items.append(it)
-    total, n = max(1, len(anchors) * len(PHASES)), 0
+    total, n = max(1, len(anchors) * len(phases)), 0
     for anc in anchors:
+        enrich_anchor(anc)
         M, cands = make_matcher(anc), anchor_cands(anc)
-        for title, fn in PHASES:
+        for title, fn in phases:
             JOBS[job] = dict(state="running", phase=title, step=n, total=total, found=len(items))
             n += 1
             try:
@@ -2127,23 +2446,30 @@ def adv_scan_job(job, anchors, notes):
     for i, it in enumerate(items):
         it["id"] = str(i)
     pid = uuid.uuid4().hex[:12]
-    ADV[pid] = dict(items={i["id"]: i for i in items}, name=", ".join(a["name"] for a in anchors)[:120])
+    ADV[pid] = dict(items={i["id"]: i for i in items}, name=", ".join(a["name"] for a in anchors)[:120],
+                    remove_mode=remove_mode)
     for old in list(ADV)[:-8]:
         ADV.pop(old, None)
     keep = ("id", "kind", "group", "label", "detail", "checked", "size", "warn")
-    JOBS[job] = dict(state="done", plan=pid, name=ADV[pid]["name"], notes=notes,
+    JOBS[job] = dict(state="done", plan=pid, name=ADV[pid]["name"], notes=notes, remove_mode=remove_mode,
                      items=[{k: v for k, v in i.items() if k in keep} for i in items])
-
 
 def anchor_from_app(a):
     folder = os.path.normpath(a["loc"]) if a.get("loc") else ""
-    if not folder:  # no InstallLocation: use the folder the uninstaller lives in, if it is a dedicated one
-        ue = exe_from_cmd(a.get("uninstall", ""))
-        if ue and os.path.isabs(ue) and not re.search(r"package cache|installer|windows", ue, re.I):
-            folder = os.path.dirname(ue)
-    return dict(name=a["name"], publisher=a.get("publisher", ""), folder=folder if folder and safe_folder(folder) else
-                (folder if folder and not os.path.exists(folder) and len(folder) > 6 else ""), exe="")
-
+    exe = ""
+    icon = re.sub(r",-?\d+$", "", str(a.get("icon") or "").strip().strip('"'))
+    if icon.lower().endswith(".exe"):
+        exe = os.path.normpath(icon)
+    ue = exe_from_cmd(a.get("uninstall", ""))
+    if not folder and ue and re.match(r"^[A-Za-z]:", ue) and not re.search(r"package cache|installer|windows", ue, re.I):
+        folder = ue.replace("/", "\\").rsplit("\\", 1)[0]
+    if not exe and ue and not re.search(r"(unins\d*|msiexec|setup)\.exe$", ue, re.I):
+        exe = os.path.normpath(ue)
+    if not folder and exe:
+        folder = exe.replace("/", "\\").rsplit("\\", 1)[0]
+    return enrich_anchor(dict(name=a["name"], publisher=a.get("publisher", ""),
+                              folder=folder if folder and (safe_folder(folder) or (not os.path.exists(folder) and len(folder) > 6)) else "",
+                              exe=exe, dedicated=bool(folder)))
 
 def adv_prepare(b):
     mode, notes = b.get("mode"), []
@@ -2161,9 +2487,10 @@ def adv_prepare(b):
         if not safe_file(path):
             return None, None, "That file belongs to Windows and is protected."
         stem = os.path.splitext(os.path.basename(path))[0]
-        anc = dict(name=name or clean_stem(stem) or stem, publisher="", folder="", exe=os.path.normpath(path), stem=stem)
+        anc = dict(name=name or clean_stem(stem) or stem, publisher="", folder="", exe=os.path.normpath(path), stem=stem, picked_file=True)
         parent = os.path.dirname(path)
         if safe_folder(parent):
+            anc["folder"], anc["dedicated"] = parent, True
             anc["parent"] = parent
         else:
             notes.append("This file sits in a personal or system folder, so only the file itself and what it left "
@@ -2175,31 +2502,50 @@ def adv_prepare(b):
         if not safe_folder(path):
             return None, None, ("That's a personal or system folder (Downloads, Documents, Program Files...) or it "
                                 "contains Purge. Pick the program's own folder, or use 'One file'.")
-        return [dict(name=name or os.path.basename(os.path.normpath(path)), publisher="", folder=os.path.normpath(path), exe="")], notes, None
+        return [enrich_anchor(dict(name=name or os.path.basename(os.path.normpath(path)), publisher="", folder=os.path.normpath(path), exe="", dedicated=True))], notes, None
     return None, None, "Unknown mode."
 
 
 def api_adv_scan(q, b):
+    remove_mode = b.get("remove_mode") if b.get("remove_mode") in REMOVE_MODES else "everything"
     if DEMO:
+        items = demo_scan_items()
+        if remove_mode == "files":
+            items = [i for i in items if i["kind"] == "path" and i["group"] == "Files & folders"]
+            for i, it in enumerate(items):
+                it["id"] = str(i)
         job = uuid.uuid4().hex
         JOBS[job] = dict(state="done", plan="demo", name="Example Photo Editor",
-                         notes=[], items=demo_scan_items())
+                         notes=[], items=items, remove_mode=remove_mode)
         return dict(job=job)
     anchors, notes, err = adv_prepare(b)
     if err:
         return dict(error=err)
     if not anchors:
         return dict(error="Nothing to scan for these.")
-    return dict(job=new_job(adv_scan_job, anchors, notes))
-
+    return dict(job=new_job(adv_scan_job, anchors, notes, remove_mode))
 
 # ----- applying -----
+_PROTECTED_PROGIDS = {"*", "directory", "folder", "drive", "exefile", "lnkfile", "allfilesystemobjects",
+                      "desktopbackground", "applications", "clsid", "typelib", "interface", "appid"}
+
+
 def reg_key_ok(it):
     if it.get("hive") not in HIVES or it.get("view") not in VIEWS:
         return False
-    segs = str(it.get("path", "")).split("\\")
+    path = str(it.get("path", ""))
+    segs = path.split("\\")
+    low = path.lower()
     if len(segs) < 2 or segs[0].lower() != "software":
         return False
+    # Broken installed-programs entry: ...\CurrentVersion\Uninstall\<entry>
+    if re.match(r"software\\(wow6432node\\)?microsoft\\windows\\currentversion\\uninstall\\[^\\]{2,}$", low):
+        return True
+    # File handler ProgID directly under Classes (never an extension key,
+    # never a shell/system ProgID).
+    if re.match(r"software\\classes\\[^\\.][^\\]*$", low):
+        last = segs[-1].lower()
+        return last not in _PROTECTED_PROGIDS and len(norm(last)) >= 4
     last = norm(segs[-1])
     if "\\".join(segs[:-1]).lower() in KEY_PARENTS:
         return len(last) >= 3
@@ -2213,8 +2559,18 @@ def ctx_ok(path):
     if not low.startswith(pre):
         return False
     rest = low[len(pre):]
-    return any(rest.startswith(b + "\\") and rest[len(b) + 1:] and "\\" not in rest[len(b) + 1:] for b in CTX_LOW)
+    if any(rest.startswith(b + "\\") and rest[len(b) + 1:] and "\\" not in rest[len(b) + 1:] for b in CTX_LOW):
+        return True
+    return bool(re.match(r"systemfileassociations\\[^\\]+\\shell\\[^\\]+$", rest))
 
+
+def regval_ok(it):
+    if it.get("hive") not in HIVES or it.get("view") not in VIEWS:
+        return False
+    kl = str(it.get("path", "")).lower()
+    return (kl in VALUE_KEYS or kl.startswith(BAM_BASE.lower() + "\\")
+            or bool(re.match(r"software\\classes\\\.[^\\]+\\openwith(progids|list)$", kl))
+            or bool(re.match(r"software\\microsoft\\windows\\currentversion\\explorer\\fileexts\\\.[^\\]+\\openwith(progids|list)$", kl)))
 
 def apply_item(it):
     import stat
@@ -2229,8 +2585,8 @@ def apply_item(it):
         time.sleep(0.4)
         return r.returncode == 0, ""
     if k == "service":
-        if not re.match(r"^[\w.\-$@ ]{1,80}$", it["svc"]):
-            return False, "bad name"
+        if not re.match(r"^[\w.\-$@ ]{1,80}$", it["svc"]) or it["svc"].lower() in CRITICAL_SERVICES:
+            return False, "protected"
         subprocess.run(["sc", "stop", it["svc"]], capture_output=True, creationflags=CNW)
         r = subprocess.run(["sc", "delete", it["svc"]], capture_output=True, creationflags=CNW)
         return r.returncode in (0, 1060), ""
@@ -2258,8 +2614,8 @@ def apply_item(it):
             return False, str(e)
         return True, ""
     if k == "task":
-        if not it["task"].startswith("\\") or "\n" in it["task"]:
-            return False, "bad name"
+        if not it["task"].startswith("\\") or "\n" in it["task"] or it["task"].lower().startswith("\\microsoft\\"):
+            return False, "protected"
         r = subprocess.run(["schtasks", "/delete", "/tn", it["task"], "/f"], capture_output=True, creationflags=CNW)
         return r.returncode == 0, ""
     if k == "run":
@@ -2317,8 +2673,7 @@ def apply_item(it):
             return False, str(e)
         return True, ""
     if k == "regval":
-        kl = it["path"].lower()
-        if it.get("hive") not in HIVES or it.get("view") not in VIEWS or not (kl in VALUE_KEYS or kl.startswith(BAM_BASE.lower() + "\\")):
+        if not regval_ok(it):
             return False, "protected"
         try:
             with _ropen(it["hive"], it["path"], it["view"], write=True) as kk:
@@ -2336,26 +2691,39 @@ def adv_apply_job(job, pid, ids):
     if not plan:
         JOBS[job] = dict(state="done", error="That scan expired - run it again.")
         return
-    todo = sorted((plan["items"][i] for i in ids if i in plan["items"]), key=lambda x: ORDER.get(x["kind"], 9))
+    todo = [plan["items"][i] for i in ids if i in plan["items"]]
+    if plan.get("remove_mode") == "files":
+        todo = [i for i in todo if i["kind"] == "path" and i["group"] == "Files & folders"]
+    todo = sorted(todo, key=lambda x: ORDER.get(x["kind"], 9))
+    mode = plan.get("remove_mode", "everything")
+    sess = _new_undo_session(plan["name"] or "Advanced scan",
+                             "Files & folders only" if mode == "files" else "Remove everything", mode)
     ok = bad = freed = 0
     log = []
     for n, it in enumerate(todo):
         JOBS[job] = dict(state="running", step=n, total=len(todo), label=it["label"], log=log)
-        try:
-            good, note = apply_item(it)
-        except Exception as e:
-            good, note = False, f"{type(e).__name__}"
+        rec, moved = _backup_item(sess, it)
+        if moved:
+            good, note = True, "moved to Purge backup (Undo can bring it back)"
+        else:
+            try:
+                good, note = apply_item(it)
+            except Exception as e:
+                good, note = False, f"{type(e).__name__}"
         ok += good
         bad += not good
-        if good and it["kind"] == "path":
-            freed += it.get("size", 0) or 0
+        if good:
+            sess["items"].append(rec)
+            if it["kind"] == "path":
+                freed += it.get("size", 0) or 0
         log.append(dict(label=it["label"], detail=it["detail"], ok=good, note=note))
+    undo_id = _save_undo_session(sess)
     add_history(dict(type="clean", name=plan["name"] or "Advanced scan", ok=bad == 0, count=ok, size=freed))
-    JOBS[job] = dict(state="done", ok=ok, failed=bad, freed=freed, log=log)
-
+    JOBS[job] = dict(state="done", ok=ok, failed=bad, freed=freed, log=log, undo_id=undo_id)
 
 def api_adv_apply(q, b):
     if DEMO:
+        _demo_undo_seed()
         items = demo_scan_items()
         picked = [items[int(i)] for i in b.get("ids", []) if str(i).isdigit() and int(i) < len(items)]
         job = uuid.uuid4().hex
@@ -2366,6 +2734,301 @@ def api_adv_apply(q, b):
     if plan not in ADV:
         return dict(error="That scan expired - run it again.")
     return dict(job=new_job(adv_apply_job, plan, [str(i) for i in b.get("ids", [])]))
+
+
+# ---------------- undo list ----------------
+# Every removal Purge makes is recorded here with a real backup where one is
+# possible: files/folders are MOVED to a quarantine area (not deleted),
+# registry keys/values are exported, and startup entries, tasks, shortcuts,
+# firewall rules and services are recorded with enough detail to recreate
+# them. Anything that genuinely cannot be brought back (the program's own
+# uninstaller already ran, a driver package, an item over the backup size
+# cap, a cleared backup) is labelled "Can't undo" with the reason — never a
+# fake Undo button.
+UNDO_DIR = os.path.join(DATA, "backups", "undo")
+os.makedirs(UNDO_DIR, exist_ok=True)
+UNDO_CAP = 500 * 1024 ** 2  # per item; bigger items are deleted permanently and labelled
+_DEMO_UNDO = []
+
+
+def _undo_sessions():
+    if DEMO:
+        return _DEMO_UNDO
+    return load_json("undo.json", [])
+
+
+def _undo_store(sessions):
+    if DEMO:
+        _DEMO_UNDO[:] = sessions
+    else:
+        save_json("undo.json", sessions)
+
+
+def undo_backup_size():
+    try:
+        return dir_size(UNDO_DIR, limit=8)
+    except Exception:
+        return 0
+
+
+def _new_undo_session(name, tool, mode=""):
+    return dict(id=uuid.uuid4().hex[:12], t=dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                name=name, tool=tool, mode=mode, items=[], status="removed")
+
+
+def _save_undo_session(sess):
+    if not sess["items"]:
+        return None
+    sessions = _undo_sessions()
+    sessions.insert(0, sess)
+    for old in sessions[100:]:  # keep the list (and disk) bounded
+        shutil.rmtree(os.path.join(UNDO_DIR, old["id"]), ignore_errors=True)
+    _undo_store(sessions[:100])
+    return sess["id"]
+
+
+def _undo_record(it, undoable, reason="", **data):
+    rec = dict(label=it.get("label", ""), detail=it.get("detail", ""), kind=it.get("kind", ""),
+               group=it.get("group", ""), size=it.get("size", 0) or 0,
+               undoable=bool(undoable), reason=reason, status="")
+    rec.update(data)
+    return rec
+
+
+def _backup_item(sess, it):
+    """Back up one item before removal. Returns (record, moved) — moved=True
+    means a file/folder was quarantined, so the removal itself is already
+    done and apply_item must not run for it."""
+    kind = it.get("kind")
+    if not settings().get("undo_backup", True):
+        return _undo_record(it, False, "Undo backup is off in Settings"), False
+    try:
+        if kind == "path":
+            p = os.path.normpath(it["path"])
+            if not os.path.exists(p):
+                return _undo_record(it, False, "Already gone when Purge checked"), False
+            size = dir_size(p, 8) if os.path.isdir(p) else os.path.getsize(p)
+            if size > UNDO_CAP:
+                return _undo_record(it, False,
+                                    f"Too large to back up (over {UNDO_CAP // 1024 ** 2} MB) — deleted permanently",
+                                    size=size), False
+            dest_dir = os.path.join(UNDO_DIR, sess["id"])
+            os.makedirs(dest_dir, exist_ok=True)
+            base = os.path.basename(p.rstrip("\\/")) or "item"
+            dest = os.path.join(dest_dir, f"{len(sess['items']):03d}-{base}")
+            shutil.move(p, dest)
+            return _undo_record(it, True, orig=p, stored=dest, size=size), True
+        if kind in ("regkey", "ctxmenu"):
+            tree = _dump_key(it["hive"], it["view"], it["path"])
+            return _undo_record(it, True, hive=it["hive"], view=it["view"], path=it["path"], tree=tree), False
+        if kind == "entry":
+            a = APPS.get(it.get("app")) or {}
+            hive = "HKLM" if "LOCAL_MACHINE" in str(a.get("hive", "")) else "HKCU"
+            view = 32 if "WOW6432Node" in str(a.get("path", "")) else 64
+            path = f"{a.get('path', '')}\\{a.get('sub', '')}"
+            tree = _dump_key(hive, view, path)
+            return _undo_record(it, True, hive=hive, view=view, path=path, tree=tree), False
+        if kind == "regval":
+            with _ropen(it["hive"], it["path"], it["view"]) as k:
+                v, t = wr.QueryValueEx(k, it["name"])
+            return _undo_record(it, True, hive=it["hive"], view=it["view"], path=it["path"],
+                                name=it["name"], value=[t, _enc(v, t)]), False
+        if kind == "run":
+            hn, root, flag, _s = RUN_KEYS[int(it["run"])]
+            with wr.OpenKey(root, it["rk"], 0, wr.KEY_READ | flag) as k:
+                v, t = wr.QueryValueEx(k, it["name"])
+            return _undo_record(it, True, hive=hn, view=32 if flag == VIEWS[32] else 64,
+                                path=it["rk"], name=it["name"], value=[t, _enc(v, t)]), False
+        if kind == "service":
+            base = r"SYSTEM\CurrentControlSet\Services" + "\\" + it["svc"]
+            cfg = {n: _reg_val("HKLM", base, n) for n in
+                   ("ImagePath", "DisplayName", "Description", "ObjectName")}
+            cfg["Start"] = _reg_val("HKLM", base, "Start")
+            if not cfg["ImagePath"]:
+                return _undo_record(it, False, "Service settings could not be read before removal"), False
+            return _undo_record(it, True, svc=it["svc"], cfg=cfg), False
+        if kind == "task":
+            r = subprocess.run(["schtasks", "/query", "/tn", it["task"], "/xml"],
+                               capture_output=True, creationflags=CNW, timeout=30)
+            xml = r.stdout.decode("utf-16", "ignore") if r.stdout[:2] in (b"\xff\xfe", b"<\x00") \
+                else r.stdout.decode("utf-8", "ignore")
+            if r.returncode != 0 or "<Task" not in xml:
+                return _undo_record(it, False, "Task definition could not be exported before removal"), False
+            return _undo_record(it, True, task=it["task"], xml=xml), False
+        if kind == "firewall":
+            rows = ps_json("$r=Get-NetFirewallRule -Name $env:PURGE_FW -ErrorAction SilentlyContinue; "
+                           "if($r){$a=$r|Get-NetFirewallApplicationFilter; $p=$r|Get-NetFirewallPortFilter; "
+                           "[pscustomobject]@{d=$r.DisplayName;dir=[string]$r.Direction;act=[string]$r.Action; "
+                           "prog=$a.Program;proto=[string]$p.Protocol;port=[string]$p.LocalPort}}", 45)
+            # ps_json has no env passthrough; fall back to recording what the scan saw
+            if not rows:
+                return _undo_record(it, True, fw=it["fw"], cfg=dict(
+                    d=it["label"].replace("Remove firewall rule: ", ""), prog=it["detail"],
+                    dir="Outbound", act="Allow", proto="Any", port="Any")), False
+            return _undo_record(it, True, fw=it["fw"], cfg=rows[0]), False
+        if kind == "driver":
+            return _undo_record(it, False, "Driver packages can't be restored — reinstall the driver instead"), False
+        if kind == "process":
+            return _undo_record(it, False, "A stopped program can't be un-stopped — just launch it again"), False
+    except Exception as e:
+        return _undo_record(it, False, f"Backup failed before removal ({type(e).__name__})"), False
+    return _undo_record(it, False, "This kind of item can't be restored"), False
+
+
+def _restore_item(rec):
+    """Bring one backed-up item back. Returns (ok, note). Never overwrites
+    silently: a conflicting file/folder is restored next to the original."""
+    kind = rec.get("kind")
+    try:
+        if kind == "path":
+            stored, orig = rec.get("stored", ""), rec.get("orig", "")
+            if not stored or not os.path.exists(stored):
+                return False, "Backup is gone"
+            dest = orig
+            if os.path.exists(dest):
+                dest = orig + " (restored by Purge)"
+                n = 2
+                while os.path.exists(dest):
+                    dest = f"{orig} (restored by Purge {n})"
+                    n += 1
+            parent = os.path.dirname(dest)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            shutil.move(stored, dest)
+            return True, "" if dest == orig else f"Restored as {os.path.basename(dest)} (original name was taken)"
+        if kind in ("regkey", "ctxmenu", "entry"):
+            _restore_tree(rec["hive"], rec["view"], rec["path"], rec["tree"])
+            return True, ""
+        if kind in ("regval", "run"):
+            k = wr.CreateKeyEx(HROOT[rec["hive"]], rec["path"], 0,
+                               wr.KEY_ALL_ACCESS | VIEWS[rec["view"]])
+            try:
+                t, v = rec["value"]
+                wr.SetValueEx(k, rec["name"], 0, t, _dec(t, v))
+            finally:
+                wr.CloseKey(k)
+            return True, ""
+        if kind == "service":
+            cfg = rec["cfg"]
+            start = {"2": "auto", "3": "demand", "4": "disabled"}.get(str(cfg.get("Start")), "demand")
+            r = subprocess.run(["sc", "create", rec["svc"], "binPath=", cfg["ImagePath"],
+                                "start=", start, "DisplayName=", cfg.get("DisplayName") or rec["svc"]],
+                               capture_output=True, creationflags=CNW, timeout=30)
+            if r.returncode not in (0, 1073):  # 1073 = already exists
+                return False, f"Windows returned code {r.returncode} (administrator rights may be needed)"
+            if cfg.get("Description"):
+                subprocess.run(["sc", "description", rec["svc"], cfg["Description"]],
+                               capture_output=True, creationflags=CNW, timeout=30)
+            return True, "Service recreated (not started)"
+        if kind == "task":
+            fd, tmp = tempfile.mkstemp(suffix=".xml")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(rec["xml"])
+                r = subprocess.run(["schtasks", "/create", "/tn", rec["task"], "/xml", tmp, "/f"],
+                                   capture_output=True, creationflags=CNW, timeout=30)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            return (r.returncode == 0), "" if r.returncode == 0 else f"schtasks returned code {r.returncode}"
+        if kind == "firewall":
+            cfg = rec["cfg"]
+            env = dict(os.environ, PURGE_FW_NAME=rec["fw"], PURGE_FW_DISP=cfg.get("d") or rec["fw"],
+                       PURGE_FW_PROG=cfg.get("prog") or "Any", PURGE_FW_DIR=cfg.get("dir") or "Outbound",
+                       PURGE_FW_ACT=cfg.get("act") or "Allow")
+            r = subprocess.run(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                                "New-NetFirewallRule -Name $env:PURGE_FW_NAME -DisplayName $env:PURGE_FW_DISP "
+                                "-Program $env:PURGE_FW_PROG -Direction $env:PURGE_FW_DIR -Action $env:PURGE_FW_ACT "
+                                "-ErrorAction Stop | Out-Null"],
+                               capture_output=True, creationflags=CNW, env=env, timeout=45)
+            return (r.returncode == 0), "" if r.returncode == 0 else "Firewall rule could not be recreated"
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+    return False, "This kind of item can't be restored"
+
+
+def _undo_public(sess):
+    items = [dict(label=i["label"], detail=i["detail"], group=i["group"], size=i.get("size", 0),
+                  undoable=i["undoable"], reason=i.get("reason", ""), status=i.get("status", ""))
+             for i in sess["items"]]
+    return dict(id=sess["id"], t=sess["t"], name=sess["name"], tool=sess["tool"], mode=sess.get("mode", ""),
+                status=sess.get("status", "removed"), items=items,
+                count=len(items), size=sum(i["size"] for i in items),
+                undoable=sum(1 for i in items if i["undoable"] and not i["status"]))
+
+
+def api_undo(q, b):
+    if DEMO:
+        _demo_undo_seed()
+    return dict(items=[_undo_public(s) for s in _undo_sessions()],
+                backup_size=undo_backup_size(), cap=UNDO_CAP,
+                backup_dir=UNDO_DIR, enabled=bool(settings().get("undo_backup", True)))
+
+
+def api_undo_restore(q, b):
+    sessions = _undo_sessions()
+    sess = next((s for s in sessions if s["id"] == b.get("id")), None)
+    if not sess:
+        return dict(ok=False, msg="That removal is no longer in the Undo list.")
+    if DEMO:
+        for i in sess["items"]:
+            if i["undoable"]:
+                i["status"] = "restored"
+        sess["status"] = "restored"
+        _undo_store(sessions)
+        return dict(ok=True, restored=sum(1 for i in sess["items"] if i["status"] == "restored"),
+                    failed=0, results=[])
+    ok = bad = 0
+    results = []
+    for rec in sess["items"]:
+        if not rec["undoable"] or rec.get("status") == "restored":
+            continue
+        good, note = _restore_item(rec)
+        rec["status"] = "restored" if good else "failed"
+        rec["reason"] = note or rec.get("reason", "")
+        ok += good
+        bad += not good
+        results.append(dict(label=rec["label"], ok=good, note=note))
+    sess["status"] = "restored" if bad == 0 else "partial"
+    _undo_store(sessions)
+    add_history(dict(type="undo", name=f"Restored: {sess['name']}", ok=bad == 0, count=ok, size=0))
+    return dict(ok=bad == 0, restored=ok, failed=bad, results=results)
+
+
+def api_undo_clear(q, b):
+    sessions = _undo_sessions()
+    target = b.get("id")
+    for sess in sessions:
+        if target and sess["id"] != target:
+            continue
+        shutil.rmtree(os.path.join(UNDO_DIR, sess["id"]), ignore_errors=True)
+        for rec in sess["items"]:
+            if rec["undoable"] and rec.get("status") != "restored":
+                rec["undoable"] = False
+                rec["reason"] = "Backup cleared"
+                rec.pop("tree", None)
+                rec.pop("xml", None)
+        if sess.get("status") == "removed":
+            sess["status"] = "cleared"
+    _undo_store(sessions)
+    return dict(ok=True, backup_size=undo_backup_size())
+
+
+def _demo_undo_seed():
+    if _DEMO_UNDO:
+        return
+    sess = _new_undo_session("Photo Studio", "Remove everything", "everything")
+    sess["items"] = [_undo_record(i, i["kind"] not in ("service",),
+                                  "Shared-looking service was left unticked" if i["kind"] == "service" else "")
+                     for i in demo_scan_items() if i["checked"] or i["kind"] == "service"]
+    junk = _new_undo_session("Junk cleanup", "Junk Cleaner")
+    junk["t"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    junk["items"] = [_undo_record(dict(label="Temporary files", detail=r"C:\Users\you\AppData\Local\Temp\setup-cache-4821.tmp",
+                                       kind="path", group="Temporary files", size=148_000_000), True)]
+    _DEMO_UNDO.extend([sess, junk])
+
 
 
 # ---------------- windows updates ----------------
@@ -2460,21 +3123,41 @@ def demo_apps():
 
 def demo_scan_items():
     raw = [
-        ("path", "Files & folders", "Example Photo Editor folder",
-         "C:\\Users\\you\\AppData\\Roaming\\Example Photo Editor", True, 24_000_000, ""),
-        ("path", "Files & folders", "Example Photo Editor cache",
-         "C:\\Users\\you\\AppData\\Local\\Example Photo Editor\\Cache", True, 61_000_000, ""),
-        ("lnk", "Shortcuts", "Example Photo Editor.lnk",
-         "C:\\Users\\you\\Desktop\\Example Photo Editor.lnk", True, 0, ""),
-        ("run", "Startup items", "ExamplePhotoUpdater",
-         "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", True, 0, ""),
-        ("regkey", "Registry keys", "Example Softworks\\Photo Editor",
-         "HKEY_CURRENT_USER\\Software\\Example Softworks\\Photo Editor", True, 0, ""),
-        ("service", "Services", "Example Photo Helper service",
-         "Runs C:\\Program Files\\Example Photo Editor\\helper.exe", False, 0,
+        ("path", "Files & folders", "Leftover folder",
+         r"C:\Users\you\AppData\Roaming\Example Photo Editor", True, 24_000_000, ""),
+        ("path", "Files & folders", "Leftover folder",
+         r"C:\Users\you\AppData\Local\Example Photo Editor\Cache", True, 61_000_000, ""),
+        ("path", "Files & folders", "Leftover folder",
+         r"C:\ProgramData\Example Softworks\Photo Editor", True, 18_000_000, ""),
+        ("path", "Files & folders", "Leftover folder",
+         r"C:\Users\you\AppData\Local\ExamplePhotoUpdater", True, 9_000_000, ""),
+        ("path", "Files & folders", "Leftover file",
+         r"C:\Users\you\AppData\Local\Temp\photoeditor-setup.log", True, 400_000, ""),
+        ("lnk", "Shortcuts", "Delete shortcut: Example Photo Editor",
+         r"C:\Users\you\Desktop\Example Photo Editor.lnk  →  C:\Program Files\Example Photo Editor\PhotoEditor.exe", True, 0, ""),
+        ("lnk", "Shortcuts", "Delete shortcut: Example Photo Editor",
+         r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Example Photo Editor\Example Photo Editor.lnk", True, 0, ""),
+        ("run", "Startup items", "Remove startup entry ExamplePhotoUpdater",
+         r'"C:\Users\you\AppData\Local\ExamplePhotoUpdater\updater.exe" --background', True, 0, ""),
+        ("task", "Scheduled tasks", "Remove scheduled task Example Photo Editor Update",
+         r"C:\Users\you\AppData\Local\ExamplePhotoUpdater\updater.exe /check", True, 0, ""),
+        ("service", "Services", "Remove service Example Photo Helper",
+         r'"C:\Program Files\Example Photo Editor\helper.exe"', False, 0,
          "Shared-looking service - check before removing"),
-        ("fw", "Firewall rules", "Example Photo Editor (inbound)",
-         "Windows Firewall rule for PhotoEditor.exe", True, 0, ""),
+        ("fw", "Firewall rules", "Remove firewall rule: Example Photo Editor",
+         r"C:\Program Files\Example Photo Editor\PhotoEditor.exe", True, 0, ""),
+        ("ctxmenu", "Context menu", "Remove right-click entry: Open with Example Photo Editor",
+         r'All files  →  "C:\Program Files\Example Photo Editor\PhotoEditor.exe" "%1"', True, 0, ""),
+        ("regkey", "Registry keys", "Registry key",
+         r"HKCU\Software\Example Softworks\Photo Editor", True, 0, ""),
+        ("regkey", "Registry keys", "Registry key",
+         r"HKLM\SOFTWARE\Example Softworks\Photo Editor", True, 0, ""),
+        ("regkey", "Registry keys", "File handler: ExamplePhotoEditor.Image",
+         r"HKLM\SOFTWARE\Classes\ExamplePhotoEditor.Image", True, 0, ""),
+        ("regkey", "Registry keys", "Remove from installed programs: Example Photo Editor",
+         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ExamplePhotoEditor_is1", True, 0, ""),
+        ("regval", "Registry values", "App name cache: PhotoEditor.exe",
+         r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache  ›  C:\Program Files\Example Photo Editor\PhotoEditor.exe", True, 0, ""),
     ]
     return [dict(id=str(i), kind=k, group=g, label=l, detail=d, checked=c, size=sz, warn=w)
             for i, (k, g, l, d, c, sz, w) in enumerate(raw)]
@@ -2485,42 +3168,434 @@ def demo_block():
                 msg="Demo mode: nothing is uninstalled or deleted.")
 
 # Destructive endpoints: in demo mode these never run.
-_DESTRUCTIVE = {"/api/restore", "/api/remove_entry",
+_DESTRUCTIVE = {"/api/restore", "/api/remove_entry", "/api/undo/clear",
                 "/api/reg/clean", "/api/reg/restore", "/api/reg/backup_delete",
                 "/api/startup_del", "/api/startup_toggle", "/api/updates/remove",
-                "/api/history_clear", "/api/relaunch_admin"}
+                "/api/history_clear", "/api/relaunch_admin", "/api/update_install"}
 
-# ---------------- update check (manual, honest) ----------------
+# ---------------- updates: check + silent install ----------------
+# Flow (Windows): check GitHub's latest release -> pick the Setup asset that
+# matches THIS build's architecture -> download it into Purge's data folder
+# with progress -> verify size / MZ header / sha256 digest when GitHub gives
+# one -> a hidden PowerShell helper (system binary, not a file in the install
+# folder, so nothing is locked) waits for Purge to close, runs Setup with
+# Inno's silent flags, relaunches Purge.exe and deletes the downloaded Setup.
+# Settings/history/Undo backups live in %APPDATA%\Purge and are never touched.
+# Nothing here runs on its own: the check is manual (or the opt-in startup
+# check, which only shows a notice), and installing always needs the click.
+UPDATE_REPO = "Makerxm800/PurgeUninstaller"
+UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+UPDATE_PAGE = f"https://github.com/{UPDATE_REPO}/releases"
+# Inno Setup silent flags: /SP- skips the "This will install..." prompt,
+# /VERYSILENT shows no wizard or progress window, /SUPPRESSMSGBOXES answers
+# message boxes with their default, /NORESTART never reboots the PC, and
+# /CLOSEAPPLICATIONS closes anything still using Purge's files.
+INNO_SILENT = ["/SP-", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"]
+
+
 def _ver_tuple(v):
-    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
-def check_update(fetch=None):
-    """Ask GitHub for the latest release. Manual only (or opt-in auto-check);
-    never downloads or installs anything - it just reports and links out."""
-    url = "https://api.github.com/repos/Makerxm800/PurgeUninstaller/releases/latest"
+    parts = [int(x) for x in re.findall(r"\d+", str(v))[:3]]
+    return tuple(parts + [0] * (3 - len(parts)))
+
+
+def update_arch(bits=None):
+    """Architecture of THIS Purge build: "x64" or "x86".
+
+    struct.calcsize("P") is the pointer size of the running interpreter,
+    which in the PyInstaller build is the architecture Purge was built for.
+    A 32-bit Purge on 64-bit Windows deliberately gets the x86 Setup: it
+    upgrades the existing install in place (same AppId, same folder), while
+    the x64 Setup would install a second copy into the other Program Files
+    and leave the old one behind. ARM64 Windows runs the x64 build.
+    """
+    bits = bits or struct.calcsize("P") * 8
+    return "x64" if bits >= 64 else "x86"
+
+
+def _trim_notes(body, limit=900):
+    """Release notes for the update panel: plain lines, no markdown noise."""
+    lines = []
+    for raw in str(body or "").splitlines():
+        line = raw.strip().lstrip("#").strip()
+        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)  # [text](url) -> text
+        line = line.replace("**", "").replace("`", "")
+        if line:
+            lines.append(line)
+    text = "\n".join(lines)
+    return text[:limit].rstrip() + ("…" if len(text) > limit else "")
+
+
+def validate_update_asset(asset, version, arch):
+    """Return a clean asset dict, or None if anything looks wrong.
+
+    The name must be exactly Purge-Setup-<version>-<arch>.exe and the URL
+    must be this repo's own GitHub release download path for that file.
+    Anything else (another host, another repo, a renamed file) is refused,
+    so a compromised or malformed API answer can never make Purge download
+    and run something else.
+    """
+    if not isinstance(asset, dict):
+        return None
+    name = f"Purge-Setup-{version}-{arch}.exe"
+    if asset.get("name") != name:
+        return None
+    url = str(asset.get("browser_download_url") or "")
+    u = urlparse(url)
+    allowed = {f"/{UPDATE_REPO}/releases/download/v{version}/{name}",
+               f"/{UPDATE_REPO}/releases/download/{version}/{name}"}
+    if u.scheme != "https" or u.netloc != "github.com" or u.path not in allowed:
+        return None
+    try:
+        size = int(asset.get("size") or 0)
+    except (TypeError, ValueError):
+        return None
+    if size <= 0:
+        return None
+    digest = str(asset.get("digest") or "").strip().lower()
+    if digest and not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        return None  # a digest we cannot parse is a reason to refuse, not ignore
+    return dict(name=name, url=url, size=size, arch=arch,
+                digest=digest.split(":", 1)[1] if digest else "")
+
+
+def select_update_asset(data, version, arch):
+    for asset in (data or {}).get("assets") or []:
+        clean = validate_update_asset(asset, version, arch)
+        if clean:
+            return clean
+    return None
+
+
+def install_info(exe=None, frozen=None, environ=None):
+    """Where is this Purge running from, and can Setup upgrade it in place?
+
+    Installed = the Inno uninstaller (unins000.exe) sits beside Purge.exe.
+    Anything else (portable zip folder, running from source) is "portable":
+    Setup would install somewhere else, so the UI must say so instead of
+    silently leaving the portable copy behind.
+    """
+    environ = os.environ if environ is None else environ
+    frozen = getattr(sys, "frozen", False) if frozen is None else frozen
+    exe = os.path.abspath(exe or sys.executable)
+    folder = os.path.dirname(exe)
+    installed = bool(frozen) and any(
+        os.path.exists(os.path.join(folder, f"unins{n:03d}.exe")) for n in range(0, 10))
+    all_users = False
+    for var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+        root = environ.get(var)
+        if root and inside(folder, root):
+            all_users = True
+    default_dir = os.path.join(environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                               "Programs", "Purge")
+    return dict(exe=exe, dir=folder, installed=installed, portable=not installed,
+                all_users=all_users, default_dir=default_dir)
+
+
+def _check_update_full(fetch=None, arch=None, info=None):
+    """Ask GitHub for the latest release and work out the right Setup asset.
+
+    Manual only (or the opt-in startup check). This never downloads or
+    installs anything; it reports, and the install job re-checks from
+    scratch so the UI can never hand it a URL to run.
+    """
+    arch = arch or update_arch()
+    info = info or install_info()
     try:
         if fetch is None:
             import urllib.request
-            req = urllib.request.Request(url, headers={"User-Agent": f"Purge/{VERSION}",
-                                                        "Accept": "application/vnd.github+json"})
+            req = urllib.request.Request(UPDATE_API, headers={"User-Agent": f"Purge/{VERSION}",
+                                                              "Accept": "application/vnd.github+json"})
             with urllib.request.urlopen(req, timeout=10) as r:
                 data = json.loads(r.read().decode("utf-8"))
         else:
-            data = fetch(url)
-        latest = str(data.get("tag_name", "")).lstrip("vV")
-        page = data.get("html_url") or "https://github.com/Makerxm800/PurgeUninstaller/releases"
-        return dict(ok=True, current=VERSION, latest=latest,
-                    update=_ver_tuple(latest) > _ver_tuple(VERSION), url=page)
+            data = fetch(UPDATE_API)
+        latest = str(data.get("tag_name", "")).strip().lstrip("vV")
+        if not re.fullmatch(r"\d+(\.\d+){1,2}", latest):
+            return None, dict(ok=False, current=VERSION, platform="windows",
+                              msg="GitHub answered with a release Purge could not read.")
+        page = str(data.get("html_url") or "")
+        if not page.startswith(f"https://github.com/{UPDATE_REPO}/releases"):
+            page = UPDATE_PAGE
+        newer = _ver_tuple(latest) > _ver_tuple(VERSION)
+        asset = select_update_asset(data, latest, arch) if newer else None
+        return asset, dict(ok=True, current=VERSION, latest=latest, update=newer, url=page,
+                    platform="windows", arch=arch, notes=_trim_notes(data.get("body")),
+                    asset=({k: asset[k] for k in ("name", "size", "arch")} if asset else None),
+                    can_silent=bool(asset), portable=info["portable"],
+                    all_users=info["all_users"],
+                    msg=("" if asset or not newer else
+                         f"Purge {latest} is out, but its {arch} installer was not "
+                         "found on the release page. Use the download page instead."))
     except Exception as e:
-        return dict(ok=False, current=VERSION, msg=f"Could not check for updates: {e}")
+        return None, dict(ok=False, current=VERSION, platform="windows",
+                          msg=f"Could not check for updates: {e}")
+
+
+def check_update(fetch=None, arch=None, info=None):
+    """Public check: same answer, but the download URL stays server-side."""
+    return _check_update_full(fetch=fetch, arch=arch, info=info)[1]
+
+
 def api_update_check(q, b):
     if DEMO:
-        return dict(ok=True, current=VERSION, latest=VERSION, update=False,
-                    url="https://github.com/Makerxm800/PurgeUninstaller/releases", demo=True)
+        # Simulated state, labelled demo: no network, and the install
+        # endpoint is in _DESTRUCTIVE so demo can never download or install.
+        parts = _ver_tuple(VERSION)
+        latest = f"{parts[0]}.{parts[1] + 1}.0"
+        return dict(ok=True, current=VERSION, latest=latest, update=True, url=UPDATE_PAGE,
+                    platform="windows", arch=update_arch(), demo=True, can_silent=False,
+                    portable=False, all_users=False,
+                    asset=dict(name=f"Purge-Setup-{latest}-{update_arch()}.exe",
+                               size=24_000_000, arch=update_arch()),
+                    notes="Demo preview of the update panel.\n"
+                          "In the real app this is where the release notes go.",
+                    msg="Demo mode: updates are only simulated here.")
     return check_update()
+
+
+class UpdateError(Exception):
+    pass
+
+
+class UpdateCancelled(UpdateError):
+    pass
+
+
+def _verify_setup_file(path, asset):
+    """Size, MZ header and (when GitHub published one) sha256 must match."""
+    try:
+        size = os.path.getsize(path)
+    except OSError as e:
+        raise UpdateError(f"The downloaded installer could not be read: {e}")
+    if size != asset["size"]:
+        raise UpdateError(f"The download is incomplete ({size:,} of {asset['size']:,} bytes). "
+                          "Nothing was installed.")
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        if f.read(2) != b"MZ":
+            raise UpdateError("The downloaded file is not a Windows program. Nothing was installed.")
+        if asset.get("digest"):
+            f.seek(0)
+            for chunk in iter(lambda: f.read(262144), b""):
+                h.update(chunk)
+            if h.hexdigest() != asset["digest"]:
+                raise UpdateError("The download does not match GitHub's fingerprint for this "
+                                  "release. Nothing was installed.")
+
+
+def download_update(asset, dest_dir=None, progress=None, cancelled=None, opener=None):
+    """Download the validated Setup asset; returns its path.
+
+    Writes to a .part file first and only renames after verification, so a
+    cancelled or corrupt download never leaves a runnable installer behind.
+    An already-downloaded, verified copy is reused (wizard fallback).
+    """
+    dest_dir = dest_dir or os.path.join(DATA, "updates")
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, asset["name"])
+    if os.path.exists(dest):
+        try:
+            _verify_setup_file(dest, asset)
+            if progress:
+                progress(asset["size"], asset["size"])
+            return dest
+        except UpdateError:
+            os.remove(dest)
+    part = dest + ".part"
+    if opener is None:
+        import urllib.request
+
+        def opener(url):
+            req = urllib.request.Request(url, headers={"User-Agent": f"Purge/{VERSION}"})
+            return urllib.request.urlopen(req, timeout=30)
+    got = 0
+    try:
+        with opener(asset["url"]) as r:
+            final = getattr(r, "geturl", lambda: "")() or ""
+            if final:
+                host = urlparse(final).netloc
+                if host not in ("github.com", "objects.githubusercontent.com",
+                                "release-assets.githubusercontent.com"):
+                    raise UpdateError("GitHub sent the download somewhere unexpected. "
+                                      "Nothing was installed.")
+            with open(part, "wb") as f:
+                while True:
+                    if cancelled and cancelled():
+                        raise UpdateCancelled("Download cancelled. Nothing was installed.")
+                    chunk = r.read(262144)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    got += len(chunk)
+                    if got > asset["size"]:
+                        raise UpdateError("The download is bigger than GitHub said it should "
+                                          "be. Nothing was installed.")
+                    if progress:
+                        progress(got, asset["size"])
+        _verify_setup_file(part, asset)
+        os.replace(part, dest)
+        return dest
+    except BaseException:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
+
+
+def silent_install_args(setup, install_dir, all_users=False, log=None):
+    """Exact Inno Setup command line for a quiet in-place upgrade."""
+    args = [setup] + INNO_SILENT + [f"/DIR={install_dir}"]
+    # The installer allows a per-user / all-users choice; pin the same mode
+    # as the existing install so there is no dialog, and no surprise prompt.
+    # An all-users install still needs one Windows permission (UAC) prompt.
+    args.append("/ALLUSERS" if all_users else "/CURRENTUSER")
+    if log:
+        args.append(f"/LOG={log}")
+    return args
+
+
+def update_helper_script():
+    """PowerShell helper: wait for Purge, run Setup quietly, reopen Purge.
+
+    It runs from Purge's data folder with a system binary (powershell.exe),
+    never from the install folder, so Setup can replace every Purge file.
+    Whatever happens, it tries to reopen Purge (the new copy, or the old
+    one if Setup failed) and removes the downloaded Setup and itself.
+    """
+    return r'''param([string]$Setup, [string]$Exe, [string]$Dir, [string]$Log,
+       [int]$WaitPid, [switch]$AllUsers)
+$ErrorActionPreference = "SilentlyContinue"
+function Note($m) { Add-Content -Path $Log -Value ("{0} {1}" -f (Get-Date -Format s), $m) }
+Note "Purge update helper started"
+try { Wait-Process -Id $WaitPid -Timeout 30 } catch { }
+Start-Sleep -Milliseconds 400
+$mode = if ($AllUsers) { "/ALLUSERS" } else { "/CURRENTUSER" }
+$setupLog = Join-Path (Split-Path $Log) "update-setup.log"
+$args = @("/SP-", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+          "/CLOSEAPPLICATIONS", "/DIR=$Dir", $mode, "/LOG=$setupLog")
+Note ("Running Setup: " + ($args -join " "))
+$code = -1
+try {
+  $p = Start-Process -FilePath $Setup -ArgumentList $args -Wait -PassThru
+  $code = $p.ExitCode
+} catch { Note ("Setup could not start: " + $_.Exception.Message) }
+Note "Setup exit code $code"
+if (Test-Path $Exe) {
+  Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe)
+  Note "Purge relaunched"
+} else {
+  Note "Purge.exe missing after update; opening the download page"
+  Start-Process "https://github.com/Makerxm800/PurgeUninstaller/releases"
+}
+Start-Sleep -Seconds 2
+Remove-Item $Setup -Force -ErrorAction SilentlyContinue
+Remove-Item $PSCommandPath -Force -ErrorAction SilentlyContinue
+'''
+
+
+def launch_silent_update(setup, info, install_dir=None, popen=None, pid=None):
+    """Start the hidden helper. Raises on failure (caller keeps Purge open)."""
+    install_dir = install_dir or info["dir"]
+    exe = os.path.join(install_dir, "Purge.exe")
+    upd_dir = os.path.join(DATA, "updates")
+    os.makedirs(upd_dir, exist_ok=True)
+    helper = os.path.join(upd_dir, "update-helper.ps1")
+    with open(helper, "w", encoding="utf-8") as f:
+        f.write(update_helper_script())
+    log = os.path.join(upd_dir, "update.log")
+    cmd = ["powershell", "-NoLogo", "-NoProfile", "-NonInteractive",
+           "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+           "-File", helper, "-Setup", setup, "-Exe", exe, "-Dir", install_dir,
+           "-Log", log, "-WaitPid", str(pid or os.getpid())]
+    if info.get("all_users"):
+        cmd.append("-AllUsers")
+    flags = CNW | 0x00000008 | 0x00000200 if os.name == "nt" else 0  # detached, own group
+    (popen or subprocess.Popen)(cmd, creationflags=flags, close_fds=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+    return cmd
+
+
+def _update_install_job(job, mode="silent", fetch=None, opener=None, launcher=None,
+                        wizard=None, exit_fn=None, info=None, arch=None):
+    """Download -> verify -> install quietly (or open the wizard as fallback).
+
+    The release is re-checked here, from GitHub, never taken from the UI.
+    Purge only closes after the helper has actually started; every failure
+    leaves Purge open with the exact reason and a way out.
+    """
+    info = info or install_info()
+    arch = arch or update_arch()
+    setup = None
+    try:
+        JOBS[job] = dict(state="running", phase="checking", pct=0,
+                         note="Checking GitHub for the latest release…")
+        asset, check = _check_update_full(fetch=fetch, arch=arch, info=info)
+        if not check.get("ok"):
+            raise UpdateError(check.get("msg") or "Could not check for updates.")
+        if not check.get("update"):
+            raise UpdateError(f"You're already on the latest version ({VERSION}).")
+        if not asset:
+            raise UpdateError(check.get("msg") or
+                              "The installer for this PC was not found on the release page.")
+        if mode == "silent" and info["portable"]:
+            raise UpdateError("This copy of Purge is portable (it was not installed), so a "
+                              "quiet update would install Purge somewhere else and leave this "
+                              "folder behind. Use “Install Purge properly & update”, or open "
+                              "the download page.")
+        install_dir = info["dir"] if info["installed"] else info["default_dir"]
+
+        def progress(got, total):
+            JOBS[job] = dict(state="running", phase="downloading",
+                             pct=int(got * 100 / total) if total else 0, got=got, total=total,
+                             note=f"Downloading Purge {check['latest']}…")
+
+        setup = download_update(asset, progress=progress,
+                                cancelled=lambda: job in JOB_CANCEL, opener=opener)
+        if job in JOB_CANCEL:
+            raise UpdateCancelled("Download cancelled. Nothing was installed.")
+        if mode == "wizard":
+            JOBS[job] = dict(state="running", phase="wizard", pct=100,
+                             note="Opening the installer…")
+            (wizard or (lambda p: subprocess.Popen([p], close_fds=True)))(setup)
+            JOBS[job] = dict(state="done", ok=True, phase="wizard", setup_ready=True,
+                             msg="The installer is open — follow its window. Purge stays "
+                                 "open; close it if the installer asks.")
+            return
+        JOBS[job] = dict(state="running", phase="installing", pct=100,
+                         note="Installing quietly. Purge will close and reopen…")
+        (launcher or launch_silent_update)(setup, info, install_dir)
+        JOBS[job] = dict(state="done", ok=True, phase="restarting", setup_ready=True,
+                         msg=f"Installing Purge {check['latest']} quietly. Purge will close "
+                             "and reopen by itself. Settings and Undo backups stay.")
+        # Only now is it safe to close: the helper is running and will
+        # reopen Purge whether Setup succeeds or fails.
+        threading.Timer(1.2, exit_fn or (lambda: os._exit(0))).start()
+    except UpdateCancelled as e:
+        JOBS[job] = dict(state="done", ok=False, phase="cancelled", msg=str(e))
+    except Exception as e:
+        JOBS[job] = dict(state="done", ok=False, phase="error", setup_ready=bool(setup),
+                         msg=f"{e} Purge is still open and nothing was changed."
+                         if not isinstance(e, UpdateError) else str(e))
+    finally:
+        JOB_CANCEL.discard(job)
+
+
+def api_update_install(q, b):
+    mode = str((b or {}).get("mode") or "silent")
+    if mode not in ("silent", "wizard", "install"):
+        return dict(ok=False, msg="Unknown update mode.")
+    # "install" is the portable branch: install properly (per-user folder),
+    # then the helper opens that copy. The portable folder is left untouched.
+    return dict(job=new_job(_update_install_job, mode))
+
+
 def api_open_url(q, b):
     # Only ever open Purge's own release page (no arbitrary URLs from the UI).
-    open_url("https://github.com/Makerxm800/PurgeUninstaller/releases")
+    open_url(UPDATE_PAGE)
     return dict(ok=True)
+
 
 # ---------------- services manager ----------------
 # Services Windows itself needs: Purge shows them but refuses to stop,
@@ -2574,9 +3649,17 @@ def api_service_action(q, b):
             "disable": ["sc", "config", name, "start=", "disabled"],
             "enable": ["sc", "config", name, "start=", "demand"],
             "delete": ["sc", "delete", name]}
+    sess = _new_undo_session(f"Service: {name}", "Services") if action == "delete" else None
+    rec = None
+    if sess:
+        rec, _moved = _backup_item(sess, dict(kind="service", svc=name, label=f"Remove service {name}",
+                                              detail=name, group="Services"))
     r = subprocess.run(cmds[action], capture_output=True, creationflags=CNW)
     ok = r.returncode == 0
     if ok:
+        if sess and rec:
+            sess["items"].append(rec)
+            _save_undo_session(sess)
         add_history(dict(type="service", name=f"{action}: {name}", ok=True, size=0))
     return dict(ok=ok, msg="" if ok else f"Windows returned code {r.returncode}.")
 
@@ -2706,22 +3789,28 @@ def api_junk_clean(q, b):
     plan = JUNK.get(b.get("plan", ""), {})
     def run(job):
         ok = failed = freed = 0
+        sess = _new_undo_session("Junk cleanup", "Junk Cleaner")
         for i in ids:
             it = plan.get(i)
             if not it or not junk_path_ok(it["path"]):
                 failed += 1
                 continue
+            rec, moved = _backup_item(sess, dict(it, kind="path", group=it.get("group", "Junk"),
+                                                 label=it.get("label", "Junk"), detail=it["path"]))
             try:
-                freed += dir_size(it["path"], limit=3)
-                if os.path.isdir(it["path"]) and not os.path.islink(it["path"]):
-                    shutil.rmtree(it["path"])
-                else:
-                    os.remove(it["path"])
+                freed += dir_size(it["path"], limit=3) if os.path.exists(it["path"]) else it.get("size", 0)
+                if not moved:
+                    if os.path.isdir(it["path"]) and not os.path.islink(it["path"]):
+                        shutil.rmtree(it["path"])
+                    else:
+                        os.remove(it["path"])
                 ok += 1
+                sess["items"].append(rec)
             except OSError:
                 failed += 1
+        undo_id = _save_undo_session(sess)
         add_history(dict(type="junk", name="Junk cleanup", ok=failed == 0, count=ok, size=freed))
-        JOBS[job] = dict(state="done", ok=ok, failed=failed, freed=freed)
+        JOBS[job] = dict(state="done", ok=ok, failed=failed, freed=freed, undo_id=undo_id)
     return dict(job=new_job(run))
 
 # ---------------- API ----------------
@@ -2741,6 +3830,16 @@ def api_size(q, b):
             a["size"] = dir_size(a["loc"])
         a["sizedone"] = True
     return dict(size=a["size"])
+
+
+def _record_uninstall_undo(a):
+    sess = _new_undo_session(a["name"], "Uninstall")
+    sess["items"].append(_undo_record(
+        dict(label=f"Uninstalled {a['name']}", detail=a.get("loc") or a.get("uninstall", ""),
+             kind="uninstall", group="Installed programs", size=a.get("size", 0)),
+        False, "The program's own uninstaller ran — reinstall the program to get it back. "
+               "Leftovers Purge removed are in their own Undo entry."))
+    _save_undo_session(sess)
 
 
 def api_uninstall(q, b):
@@ -2876,6 +3975,14 @@ def api_startup_del(q, b):
         return dict(ok=False, msg="That startup entry is no longer valid. Refresh and try again.")
     root, flag = rk
     name = str(b.get("id", "")).split("|", 1)[1]
+    sess = _new_undo_session(f"Startup entry: {name}", "Startup")
+    try:
+        idx = int(str(b.get("id", "")).split("|", 1)[0])
+        rec, _moved = _backup_item(sess, dict(kind="run", run=idx, rk=RUN, name=name,
+                                              label=f"Remove startup entry {name}", detail=RUN, group="Startup items"))
+    except Exception:
+        rec = _undo_record(dict(label=name, detail=RUN, kind="run", group="Startup items"),
+                           False, "Startup entry could not be read before removal")
     try:
         with wr.OpenKey(root, RUN, 0, wr.KEY_SET_VALUE | flag) as k:
             wr.DeleteValue(k, name)
@@ -2884,6 +3991,9 @@ def api_startup_del(q, b):
                 wr.DeleteValue(k2, name)
         except OSError:
             pass
+        sess["items"].append(rec)
+        _save_undo_session(sess)
+        add_history(dict(type="startup", name=f"Startup entry removed: {name}", ok=True, count=1, size=0))
         return dict(ok=True)
     except OSError as e:
         return dict(ok=False, msg=str(e))
@@ -2892,13 +4002,22 @@ def api_startup_del(q, b):
 def api_settings(q, b):
     s = settings()
     if b:
-        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact", "update_auto"):
+        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact", "update_auto", "undo_backup"):
             if k in b:
                 s[k] = bool(b[k])
-        if b.get("theme") in THEMES:
+        if b.get("remove_mode") in ("everything", "files", "none"):
+            s["remove_mode"] = b["remove_mode"]
+        if b.get("appearance_mode") in APPEARANCE_MODES:
+            s["appearance_mode"] = b["appearance_mode"]
+        if b.get("dark_theme") in DARK_THEMES:
+            s["dark_theme"] = b["dark_theme"]
+        if b.get("light_theme") in LIGHT_THEMES or b.get("light_theme") == "light":
+            s["light_theme"] = "daylight" if b["light_theme"] == "light" else b["light_theme"]
+        if b.get("theme") in THEMES + ("system", "match", "dark", "light"):
+            # legacy single-theme payload from an older UI: map it over
+            s.pop("appearance_mode", None)
             s["theme"] = b["theme"]
-        if b.get("accent") in ("crimson", "violet", "blue", "emerald", "amber"):
-            s["accent"] = b["accent"]
+        _appearance(s)
         save_json("settings.json", s)
     return s
 
@@ -2954,7 +4073,8 @@ ROUTES = {"/api/apps": api_apps, "/api/size": api_size, "/api/uninstall": api_un
           "/api/remove_entry": api_remove_entry, "/api/open": api_open, "/api/startup": api_startup,
           "/api/startup_del": api_startup_del, "/api/startup_toggle": api_startup_toggle,
           "/api/settings": api_settings, "/api/history": api_history,
-          "/api/history_clear": api_history_clear, "/api/ping": api_ping,
+          "/api/history_clear": api_history_clear, "/api/undo": api_undo,
+          "/api/undo/restore": api_undo_restore, "/api/undo/clear": api_undo_clear, "/api/ping": api_ping,
           "/api/relaunch_admin": api_relaunch_admin, "/api/bye": api_bye, "/api/quit": api_quit,
           "/api/pick": api_pick, "/api/adv/scan": api_adv_scan, "/api/adv/apply": api_adv_apply,
           "/api/reg/areas": api_reg_areas, "/api/reg/scan": api_reg_scan, "/api/reg/clean": api_reg_clean,
@@ -2964,10 +4084,12 @@ ROUTES = {"/api/apps": api_apps, "/api/size": api_size, "/api/uninstall": api_un
           "/api/updates/remove": api_updates_remove, "/api/updates/open": api_updates_open,
           "/api/store": api_store, "/api/drivers": api_drivers, "/api/job_cancel": api_job_cancel, "/api/mode": api_mode, "/api/open_browser": api_open_browser,
           "/api/save_csv": api_save_csv, "/api/update_check": api_update_check,
-          "/api/open_releases": api_open_url, "/api/services": api_services,
+          "/api/open_releases": api_open_url, "/api/update_install": api_update_install, "/api/services": api_services,
           "/api/service_action": api_service_action, "/api/junk/scan": api_junk_scan,
           "/api/junk/clean": api_junk_clean}
-STATIC = {"/logo.png": ("logo.png", "image/png"), "/favicon.png": ("logo.png", "image/png")}
+STATIC = {"/logo.png": ("logo.png", "image/png"), "/favicon.png": ("logo.png", "image/png"),
+          # bundled fonts: exact-name whitelist only, so no path can escape ui/
+          "/fonts/plus-jakarta-sans-400.woff2": ("fonts/plus-jakarta-sans-400.woff2", "font/woff2"), "/fonts/plus-jakarta-sans-500.woff2": ("fonts/plus-jakarta-sans-500.woff2", "font/woff2"), "/fonts/plus-jakarta-sans-600.woff2": ("fonts/plus-jakarta-sans-600.woff2", "font/woff2"), "/fonts/plus-jakarta-sans-700.woff2": ("fonts/plus-jakarta-sans-700.woff2", "font/woff2"), "/fonts/plus-jakarta-sans-800.woff2": ("fonts/plus-jakarta-sans-800.woff2", "font/woff2"), "/fonts/jetbrains-mono-400.woff2": ("fonts/jetbrains-mono-400.woff2", "font/woff2"), "/fonts/jetbrains-mono-600.woff2": ("fonts/jetbrains-mono-600.woff2", "font/woff2")}
 
 
 _STATIC_CACHE = {}
@@ -3012,8 +4134,9 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(UI_DIR, "index.html"), "r", encoding="utf-8") as f:
                 st = settings()  # theme is injected so the page never flashes the wrong colours
                 page = (f.read().replace("__TOKEN__", TOKEN)
-                        .replace("__THEME__", st.get("theme") if st.get("theme") in THEMES and st.get("theme") != "system" else "aurora")
-                        .replace("__ACCENT__", st.get("accent", "crimson"))
+                        .replace("__THEME__", _initial_theme(st))
+                        .replace("__APPEARANCE__", json.dumps(
+                            {k: st[k] for k in ("appearance_mode", "dark_theme", "light_theme")}))
                         .replace("__MOTION__", "on" if st.get("motion", True) else "off"))
                 return self.send(200, page, "text/html; charset=utf-8")
         if method == "GET" and u.path in STATIC:

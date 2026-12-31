@@ -12,6 +12,8 @@ which is exactly what made v1 disappear and look virus-like.
 GitHub builds this automatically - see .github/workflows/windows.yml.
 """
 
+# Whole ui/ tree ships, including ui/fonts/*.woff2 (bundled Plus Jakarta Sans
+# + JetBrains Mono) and their OFL license texts — the app needs no network for fonts.
 datas = [("ui", "ui")]
 binaries = []
 hiddenimports = []
