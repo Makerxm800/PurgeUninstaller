@@ -71,7 +71,7 @@ class TestArchAndVersions(unittest.TestCase):
             r = purge.check_update(fetch=lambda u, v=latest: payload(v, assets=[]),
                                    arch="x64", info=installed_info())
             self.assertEqual(r["update"], newer, latest)
-            self.assertEqual(r["current"], "2.1.0")
+            self.assertEqual(r["current"], "2.1.1")
 
 
 class TestAssetSelection(unittest.TestCase):

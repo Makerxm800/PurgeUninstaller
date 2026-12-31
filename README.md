@@ -14,6 +14,11 @@ No account. No cloud. No tracking. Purge runs locally on your computer in its ow
 
 Full showcase video: [docs/purge-showcase.mp4](docs/purge-showcase.mp4)
 
+## What's new in 2.1.1
+
+- **The whole window follows your theme.** The outside frame — titlebar and border, not just the inside — now matches Dark, Light, Device and the style you picked: dark styles get a dark tinted frame with light text, light styles a light frame with dark text, and Device follows your system when it flips. No more white titlebar over a dark app. It applies the moment you click a style and from the first moment Purge opens. (On macOS the window follows Dark/Light/Device; macOS does not allow per-style titlebar colours.)
+- **One selected style, clearly.** Settings → Appearance used to mark two style cards at once, which looked like a glitch. Now exactly one card is selected — the style on screen, ringed and tagged **In use** — and clicking any style applies it straight away. Your other pick is still remembered quietly for Device mode.
+
 ## What's new in 2.1.0
 
 - **Silent updates (Windows).** Settings → **Check for updates** shows what's new, then **Download & install silently** downloads the right installer for your PC, checks it against GitHub's size and fingerprint, installs it quietly, and reopens Purge. Settings, history and Undo backups stay. If anything fails, Purge stays open, tells you exactly why, and offers the normal installer or the download page. Portable copies are told honestly that there is nothing to upgrade in place, with an "install properly & update" option. An all-users install still needs one Windows permission prompt, and SmartScreen may still warn (see below) — Purge does not pretend otherwise. On macOS the check shows the release notes and opens the download page.
@@ -146,8 +151,8 @@ Purge has **no file shredder**. Securely overwriting files cannot be done honest
 ### Windows
 
 1. Go to the [Releases page](https://github.com/Makerxm800/PurgeUninstaller/releases) and download the installer for your PC:
-   - `Purge-Setup-2.1.0-x64.exe` — almost every PC
-   - `Purge-Setup-2.1.0-x86.exe` — 32-bit Windows / low-end laptops
+   - `Purge-Setup-2.1.1-x64.exe` — almost every PC
+   - `Purge-Setup-2.1.1-x86.exe` — 32-bit Windows / low-end laptops
 2. Run it. By default Purge installs just for you (no administrator prompt) into `%LOCALAPPDATA%\Programs\Purge`; the installer also offers "install for all users" into Program Files.
 3. Launch Purge from the Start Menu (or the desktop shortcut, if you ticked it).
 

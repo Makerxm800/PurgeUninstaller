@@ -10,7 +10,7 @@ name: Build Purge for Windows
 # That temp-extraction behaviour is what made v1 look virus-like.
 #
 #  - Actions tab -> "Build Purge for Windows" -> "Run workflow" for downloads
-#  - Push a tag like v2.1.0 and the installers are attached to a Release
+#  - Push a tag like v2.1.1 and the installers are attached to a Release
 #    (the tag version is passed to the installer, so asset names always
 #    match Purge-Setup-<version>-<arch>.exe, which the silent updater needs)
 
@@ -133,6 +133,6 @@ jobs:
           else
             gh release create "${{ github.ref_name }}" "${assets[@]}" \
               --title "Purge ${{ github.ref_name }}" \
-              --notes $'Purge v2.1.0 - uninstall programs and clean up what they leave behind.\n\nWhat'\''s new:\n- New icon, new whole-app font (Plus Jakarta Sans), remade toggles and buttons\n- Dark / Light / Device appearance with 10 styles (Graphite, Sunset and Ice are new), borders match every style\n- Remove everything really removes every leftover: files, folders, registry entries, services, tasks, startup, shortcuts, firewall and right-click menu entries - or choose Files & folders only\n- Undo list: bring back what Purge removed, with honest Can'\''t undo labels\n- Silent updates: Settings, Check for updates downloads, installs quietly and reopens Purge\n- Coming soon tools on the dashboard: Outdated apps, Disk space map, Scheduled cleanup, Duplicate finder\n\nWindows: download Purge-Setup-2.1.0-x64.exe (x86 for 32-bit PCs). macOS: download the zip for your chip, unzip, drag Purge.app into Applications. Purge is not code-signed yet, so Windows SmartScreen may warn on first run (More info, Run anyway).' || \
+              --notes $'Purge v2.1.1 - uninstall programs and clean up what they leave behind.\n\nWhat'\''s new:\n- The whole window now follows your style: the outside frame and title bar match your Dark, Light or Device appearance and style colours, instead of staying white over a dark app\n- Settings selection fixed: exactly one style and one appearance mode ever look selected, and clicking a style applies it right away\n- Silent update from 2.1.0: Settings, Check for updates downloads 2.1.1, installs quietly and reopens Purge\n\nWindows: download Purge-Setup-2.1.1-x64.exe (x86 for 32-bit PCs). macOS: download the zip for your chip, unzip, drag Purge.app into Applications. Purge is not code-signed yet, so Windows SmartScreen may warn on first run (More info, Run anyway).' || \
             gh release upload "${{ github.ref_name }}" "${assets[@]}" --clobber
           fi

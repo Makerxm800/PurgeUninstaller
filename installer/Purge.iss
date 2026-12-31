@@ -17,7 +17,7 @@
 ; without admin rights and only asks when a system-wide job needs them.
 
 #ifndef AppVersion
-  #define AppVersion "2.1.0"
+  #define AppVersion "2.1.1"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\Purge"
