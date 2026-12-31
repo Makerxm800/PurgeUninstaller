@@ -93,8 +93,8 @@ class TestPicker(unittest.TestCase):
     def test_mode_first_then_one_style_list(self):
         # Dark / Light / Device mode selector first, then ONE Style list:
         # no separated dark/light sections, no tag pills.
-        self.assertLess(UI.index("Appearance mode"), UI.index(">Style<"))
-        self.assertIn("Optional — pick the colours you like", UI)
+        self.assertLess(UI.index("Appearance mode"), UI.index("Style · Optional"))
+        self.assertIn("Pick the colours you like", UI)
         self.assertNotIn("Dark themes", UI)
         self.assertNotIn("Light themes", UI)
         self.assertNotIn('class="tk"', UI)
@@ -116,14 +116,19 @@ class TestPicker(unittest.TestCase):
         self.assertIn('<span class="newtag">NEW</span>', UI)
         self.assertNotIn('"Match system"', UI)
         self.assertNotIn('[data-theme="light"]', UI)
-        # Clicking a style applies it and the mode follows (Device aside);
-        # radio-group semantics, In use vs Selected, keyboard arrows.
-        self.assertIn('if(ap.appearance_mode!=="device")ap.appearance_mode=kind', UI)
-        self.assertIn("Saved for when your system is in", UI)
+        # Single-selection system (2.1.1): clicking a style always applies
+        # it and the mode follows, also from Device. Exactly one card is
+        # marked (the applied style, "In use"); the remembered other-scheme
+        # pick is never dashed/badged, so two cards cannot look selected.
+        self.assertIn("ap.appearance_mode=kind", UI)
+        self.assertNotIn('if(ap.appearance_mode!=="device")ap.appearance_mode=kind', UI)
+        self.assertNotIn("Saved for when your system is in", UI)
         self.assertIn('role="radiogroup"', UI)
         self.assertIn('role="radio"', UI)
         self.assertIn("In use", UI)
-        self.assertIn("Selected", UI)
+        self.assertNotIn(">Selected<", UI)
+        self.assertNotIn(".th.on:not(.inuse)", UI)
+        self.assertIn("Style · Optional", UI)
         self.assertIn("ArrowRight", UI)
 
     def test_coming_soon_items_are_honest_placeholders(self):

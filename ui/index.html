@@ -385,6 +385,10 @@ button:focus-visible,.sw:focus-visible,.tog:focus-visible,.chk:focus-visible,.ro
    border colour, sidebar, cards, inputs, dialogs and scrollbars all follow
    the theme. No flat pure-black, no grey borders. */
 html,body{background:linear-gradient(160deg,var(--bg2),var(--bg) 55%)}
+/* inside outer edge: the app shell's own frame line always uses the theme
+   border colour (dark styles dark-tinted, light styles light-tinted),
+   maximized or restored, so no white/grey edge ever shows inside. */
+body::after{content:"";position:fixed;inset:0;border:1px solid var(--border);pointer-events:none;z-index:2147483000;transition:border-color .3s}
 aside{background:var(--panel-grad);box-shadow:inset -1px 0 0 var(--border),12px 0 32px color-mix(in srgb,var(--bg) 55%,transparent)}
 main{background:
  radial-gradient(900px 420px at 72% -140px,color-mix(in srgb,var(--a1) 17%,transparent),transparent 70%),
@@ -440,9 +444,8 @@ nav button.on{background:linear-gradient(90deg,color-mix(in srgb,var(--a1) 20%,t
 .mseg.on .mi{background:var(--grad);color:#fff;border-color:transparent;box-shadow:0 6px 16px color-mix(in srgb,var(--a1) 38%,transparent)}
 .mseg.on .tck{transform:scale(1)}
 .mseg:focus-visible{outline:2px solid color-mix(in srgb,var(--a1) 80%,transparent);outline-offset:2px}
-.thgrp{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+.thgrp{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;text-transform:none;letter-spacing:.02em;font-size:12.5px}
 .thgrp .hint{font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;color:color-mix(in srgb,var(--mut) 82%,transparent)}
-.thwrap{display:contents}
 .th{position:relative}
 .newtag{position:absolute;top:-8px;left:10px;z-index:3;background:var(--grad);color:#fff;font-size:9px;font-weight:800;letter-spacing:.09em;padding:2px 7px;border-radius:99px;border:1px solid color-mix(in srgb,var(--a2) 55%,transparent);box-shadow:0 4px 12px color-mix(in srgb,var(--a1) 45%,transparent);animation:newpulse 2.4s ease-in-out infinite}
 @keyframes newpulse{50%{transform:scale(1.07)}}
@@ -461,9 +464,7 @@ nav button.on{background:linear-gradient(90deg,color-mix(in srgb,var(--a1) 20%,t
 .sooncard small{display:block;margin-top:3px;color:var(--mut);font-size:12px;line-height:1.45}
 .sooncard .newtag{left:12px}
 #goSoon .soonpill{font-style:normal;font-size:9px;font-weight:800;color:var(--a1);background:color-mix(in srgb,var(--a1) 14%,transparent);border:1px solid color-mix(in srgb,var(--a1) 36%,transparent);padding:2px 7px;border-radius:99px}
-.th.on:not(.inuse){border-style:dashed}
-.th .sel{font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--a1);background:color-mix(in srgb,var(--a1) 14%,transparent);border:1px solid color-mix(in srgb,var(--a1) 34%,transparent);padding:2px 8px;border-radius:99px}
-.th .sel.inuse{color:#fff;background:var(--grad);border-color:transparent}
+.th .sel{font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#fff;background:var(--grad);border:1px solid transparent;padding:2px 8px;border-radius:99px}
 @media(max-width:640px){.modeseg{grid-template-columns:1fr}}
 /* update panel (Settings) + sidebar badge */
 .updp{margin-top:12px;padding:16px;border-radius:16px;background:var(--card-grad);
@@ -794,7 +795,8 @@ const REMOVE_MODES=[
  ["everything","Remove everything","Recommended","After uninstalling, find every leftover on the PC — files, folders, registry, services, drivers, tasks, startup, shortcuts, right-click entries and firewall rules. You review the list first; nothing is deleted until you tick it."],
  ["files","Files & folders only","","Only delete the program's files and folders. Registry, services, tasks, startup entries, shortcuts and firewall rules are not touched."],
  ["none","Just uninstall","","Run the program's own uninstaller and nothing else. Leftovers stay on the PC."]];
-const modesHtml=cur=>`<div class="modes">${REMOVE_MODES.map(([k,t,rec,d])=>`<button type="button" class="mode${cur===k?" on":""}" data-rm="${k}"><span class="rd"></span><span><b>${t}${rec?`<span class="rec">${rec}</span>`:""}</b><small>${d}</small></span></button>`).join("")}</div>`;
+const modesHtml=cur=>`<div class="modes" role="radiogroup" aria-label="Removal mode">${REMOVE_MODES.map(([k,t,rec,d])=>`<button type="button" class="mode${cur===k?" on":""}" data-rm="${k}" role="radio" aria-checked="${cur===k}"><span class="rd"></span><span><b>${t}${rec?`<span class="rec">${rec}</span>`:""}</b><small>${d}</small></span></button>`).join("")}</div>`;
+const syncModes=(root,cur)=>root.querySelectorAll("[data-rm]").forEach(b=>{const on=b.dataset.rm===cur;b.classList.toggle("on",on);b.setAttribute("aria-checked",on)});
 const WIZ=["Confirm","Uninstall","Scan","Review","Done"];
 const wizSteps=n=>`<div class="wizsteps">${WIZ.map((w,i)=>`<span class="step${i+1===n?" on":i+1<n?" done":""}"><i>${i+1<n?ic("check"):i+1}</i>${w}</span>`).join("")}</div>`;
 const wizStep=(m,n)=>{const e=$("#uSteps",m.el);if(e)e.innerHTML=wizSteps(n)};
@@ -829,7 +831,7 @@ async function run(ids,quiet){let list=ids.map(id=>S.apps.find(a=>a.id===id)).fi
  const optsHtml=noScan?"":`<div id="uOpts"><div style="font-weight:700;margin-top:14px">How much should Purge remove?</div>${modesHtml(o.mode)}</div>`;
  const m=dialog(list.length>1?`Uninstall ${list.length} programs`:"Uninstall",uSkeleton(warnHtml+`<div id="uList">${cards}</div>`,optsHtml),[]);
  const status=mkStatus(m),st=(id,c,msg)=>{const e=$(`[data-p="${id}"]`,m.el);if(e){e.className="pi "+c;if(msg!=null)$("small",e).textContent=msg}};
- if(!noScan)$("#uOpts",m.el).onclick=e=>{const t=e.target.closest("[data-rm]");if(!t)return;o.mode=t.dataset.rm;$$("#uOpts .mode",m.el).forEach(b=>b.classList.toggle("on",b.dataset.rm===o.mode))};
+ if(!noScan)$("#uOpts",m.el).onclick=e=>{const t=e.target.closest("[data-rm]");if(!t)return;o.mode=t.dataset.rm;syncModes(m.el.querySelector("#uOpts"),o.mode)};
  const start=async()=>{m.set([]);wizStep(m,2);if(!noScan){$("#uOpts",m.el).style.display="none";
   S.set.remove_mode=o.mode;api("/api/settings",{remove_mode:o.mode,autoscan:o.mode!=="none",autoclean:false}).catch(()=>{})}
   if(S.set.restore){status("Creating a restore point…","",3);try{const r=await api("/api/restore",{});toast(r.msg);wizLog(m,"Restore point: "+r.msg)}catch(e){wizLog(m,"Restore point failed.")}}
@@ -925,32 +927,34 @@ $("#btnSet").onclick=()=>{if($("#setDlg"))return;
  const mini=k=>`<div data-theme="${k}" style="display:flex;flex:1;background:linear-gradient(160deg,var(--bg2),var(--bg))"><i class="s"></i><div class="m"><b></b><span class="rw"><b style="flex:1"></b><i class="tg"></i></span><u></u></div></div>`;
  const inUse=()=>effectiveTheme(ap);
  const modeCard=([k,i,l,d])=>`<button class="mseg${ap.appearance_mode===k?" on":""}" data-mode="${k}" role="radio" aria-checked="${ap.appearance_mode===k}" tabindex="${ap.appearance_mode===k?0:-1}" aria-label="${l} — ${d}"><span class="mi">${ic(i)}</span><b>${l}</b><small>${d}</small><span class="tck">${ic("check")}</span></button>`;
- const card=kind=>([k,l,d,isNew])=>{const chosen=(kind==="dark"?ap.dark_theme:ap.light_theme)===k,use=inUse()===k;
-  return `<button class="th${chosen?" on":""}${use?" inuse":""}" data-th="${k}" data-kind="${kind}" role="radio" aria-checked="${chosen}" tabindex="${chosen?0:-1}" aria-label="${l} ${kind} style — ${d}${isNew?", new":""}${use?", in use now":chosen?", selected":""}">${isNew?'<span class="newtag">NEW</span>':""}<div class="thp">${mini(k)}<span class="tck">${ic("check")}</span></div><span class="tl">${l}${use?'<span class="sel inuse">In use</span>':chosen?'<span class="sel">Selected</span>':""}</span><small>${d}</small></button>`};
- const group=(kind,list)=>`<div class="thwrap" role="radiogroup" aria-label="Style for ${kind==="dark"?"Dark":"Light"} mode">${list.map(card(kind)).join("")}</div>`;
+ /* Exactly ONE style card is ever selected: the style on screen now.
+    The other scheme's remembered pick (for Device mode) is kept silently
+    in settings and never marked, so two cards can never look selected. */
+ const card=kind=>([k,l,d,isNew])=>{const use=inUse()===k;
+  return `<button class="th${use?" on":""}" data-th="${k}" data-kind="${kind}" role="radio" aria-checked="${use}" tabindex="${use?0:-1}" aria-label="${l} ${kind} style — ${d}${isNew?", new":""}${use?", in use now":""}">${isNew?'<span class="newtag">NEW</span>':""}<div class="thp">${mini(k)}<span class="tck">${ic("check")}</span></div><span class="tl">${l}${use?'<span class="sel">In use</span>':""}</span><small>${d}</small></button>`};
  const themeList=`<div class="modeseg" role="radiogroup" aria-label="Appearance mode">${MODES.map(modeCard).join("")}</div>`
-  +`<div class="thgrp">Style<span class="hint">Optional — pick the colours you like</span></div>`
-  +`<div class="themes">${group("dark",DARK_THEMES)}${group("light",LIGHT_THEMES)}</div>`;
+  +`<div class="thgrp">Style · Optional<span class="hint">Pick the colours you like — one list, dark and light together</span></div>`
+  +`<div class="themes" role="radiogroup" aria-label="Style">${DARK_THEMES.map(card("dark")).join("")}${LIGHT_THEMES.map(card("light")).join("")}</div>`;
  const tog=([k,i,t,d])=>`<div class="tog" data-k="${k}"><div class="ti">${ic(i)}</div><div><b>${t}</b><small>${d}</small></div><div class="sw${draft[k]?" on":""}" tabindex="0" role="switch" aria-checked="${!!draft[k]}" aria-label="${t}"></div></div>`;
  const m=dialog("Settings",`<div class="sh">${ic("palette")}Appearance</div><p style="color:var(--mut);font-size:12.5px;margin-top:6px">First pick <b style="color:var(--text)">Dark</b>, <b style="color:var(--text)">Light</b> or <b style="color:var(--text)">Device</b>. The style below is optional — everything applies straight away and is saved.</p>${themeList}<div class="sh" style="margin-top:20px">${ic("trash")}Default removal</div><div id="setModes">${modesHtml(draft.remove_mode)}</div>${TG.map(([h,i,L])=>`<div class="sh" style="margin-top:20px">${ic(i)}${h}</div>${L.map(tog).join("")}`).join("")}<div id="updPanel"></div><div class="sh" style="margin-top:20px">${ic("shield")}About</div><div class="card" style="padding:14px 16px;font-size:13px;color:var(--mut);line-height:1.5">Purge ${esc(S.version||"")} · original software uninstaller by Makerxm800. No account, no tracking. The only network use is the update check above, which asks GitHub for the latest release.</div>`);
  const dlg=m.el.querySelector(".dlg");dlg.id="setDlg";dlg.classList.add("wide");
  const preview=()=>{["motion","compact"].forEach(k=>S.set[k]=draft[k]);applyLook()};
  const refreshAppearance=()=>{const use=inUse();
   m.el.querySelectorAll(".mseg").forEach(c=>{const on=c.dataset.mode===ap.appearance_mode;c.classList.toggle("on",on);c.setAttribute("aria-checked",on);c.tabIndex=on?0:-1});
-  m.el.querySelectorAll(".th").forEach(c=>{const chosen=(c.dataset.kind==="dark"?ap.dark_theme:ap.light_theme)===c.dataset.th,u=use===c.dataset.th;
-   c.classList.toggle("on",chosen);c.classList.toggle("inuse",u);c.setAttribute("aria-checked",chosen);c.tabIndex=chosen?0:-1;
+  m.el.querySelectorAll(".th").forEach(c=>{const u=use===c.dataset.th;
+   c.classList.toggle("on",u);c.setAttribute("aria-checked",u);c.tabIndex=u?0:-1;
    const tl=c.querySelector(".tl"),old=tl.querySelector(".sel");if(old)old.remove();
-   if(u||chosen)tl.insertAdjacentHTML("beforeend",u?'<span class="sel inuse">In use</span>':'<span class="sel">Selected</span>')});
+   if(u)tl.insertAdjacentHTML("beforeend",'<span class="sel">In use</span>')});
 };
  const saveAppearance=()=>{Object.assign(S.set,ap);applyLook();refreshAppearance();
-  api("/api/settings",{...ap}).then(r=>Object.assign(S.set,appearanceOf(r))).catch(()=>toast("Appearance applied, but could not be saved"))};
+  api("/api/settings",{...ap,effective_theme:effectiveTheme(ap)}).then(r=>Object.assign(S.set,appearanceOf(r))).catch(()=>toast("Appearance applied, but could not be saved"))};
  appearanceRefresh=refreshAppearance;refreshAppearance();
  const revert=()=>{["motion","compact"].forEach(k=>S.set[k]=saved[k]);applyLook()};
  const ac=m.el.querySelector(".ac");let closing=false;
  const foot=()=>{const d=dirty();ac.innerHTML=closing?`<span class="sst d"><i></i>Save your changes before closing?</span><button class="btn" id="sKeep">Keep editing</button><button class="btn bad" id="sDisc">Discard</button><button class="btn pri" id="sSaveC">Save &amp; close</button>`:`<span class="sst${d?" d":""}"><i></i>${d?"Unsaved changes":"All changes saved"}</span><button class="btn" id="sDisc"${d?"":" disabled"}>Discard</button><button class="btn pri" id="sSave"${d?"":" disabled"}>Save settings</button>`;
   const $b=id=>ac.querySelector(id);
   if($b("#sKeep"))$b("#sKeep").onclick=()=>{closing=false;foot()};
-  if($b("#sDisc"))$b("#sDisc").onclick=()=>{revert();if(closing){end()}else{KEYS.forEach(k=>draft[k]=saved[k]);m.el.querySelectorAll(".tog").forEach(t=>{const k=t.dataset.k;$(".sw",t).classList.toggle("on",!!draft[k])});m.el.querySelectorAll("#setModes .mode").forEach(b=>b.classList.toggle("on",b.dataset.rm===draft.remove_mode));foot()}};
+  if($b("#sDisc"))$b("#sDisc").onclick=()=>{revert();if(closing){end()}else{KEYS.forEach(k=>draft[k]=saved[k]);m.el.querySelectorAll(".tog").forEach(t=>{const k=t.dataset.k;$(".sw",t).classList.toggle("on",!!draft[k])});syncModes(m.el.querySelector("#setModes"),draft.remove_mode);foot()}};
   if($b("#sSave"))$b("#sSave").onclick=save;if($b("#sSaveC"))$b("#sSaveC").onclick=async()=>{if(await save())end()}};
  const end=()=>{appearanceRefresh=null;document.removeEventListener("keydown",esc2,true);m.close()};
  const tryClose=()=>{if(dirty()){closing=true;foot()}else end()};
@@ -959,12 +963,14 @@ $("#btnSet").onclick=()=>{if($("#setDlg"))return;
   try{await api("/api/settings",diff);Object.assign(S.set,diff);Object.assign(saved,diff);closing=false;foot();toast("Settings saved");return true}catch(e){toast("Couldn't save settings");return false}}
  const x=document.createElement("button");x.className="dx";x.title="Close";x.innerHTML=ic("x");x.onclick=tryClose;dlg.appendChild(x);
  m.el.addEventListener("mousedown",e=>{if(e.target===m.el)tryClose()});
- m.el.addEventListener("click",e=>{const rm=e.target.closest("#setModes [data-rm]");if(rm){draft.remove_mode=rm.dataset.rm;m.el.querySelectorAll("#setModes .mode").forEach(b=>b.classList.toggle("on",b.dataset.rm===draft.remove_mode));foot();return}
+ m.el.addEventListener("click",e=>{const rm=e.target.closest("#setModes [data-rm]");if(rm){draft.remove_mode=rm.dataset.rm;syncModes(m.el.querySelector("#setModes"),draft.remove_mode);foot();return}
   const md=e.target.closest(".mseg");if(md){ap.appearance_mode=md.dataset.mode;saveAppearance();return}
   const th=e.target.closest(".th");if(th){const kind=th.dataset.kind;ap[kind+"_theme"]=th.dataset.th;
-   if(ap.appearance_mode!=="device")ap.appearance_mode=kind; /* mode follows the style, a click never looks dead */
-   saveAppearance();
-   if(inUse()!==th.dataset.th)toast(`Saved for when your system is in ${kind} mode`);return}
+   ap.appearance_mode=kind; /* clicking a style always applies it now and the
+   mode follows it (also from Device: one click on Device brings Device back,
+   and both remembered picks stay saved for it) — a click never looks dead
+   and exactly one card is selected afterwards */
+   saveAppearance();return}
   const t=e.target.closest(".tog");if(t&&!t.classList.contains("dis")){const k=t.dataset.k;draft[k]=!draft[k];$(".sw",t).classList.toggle("on",draft[k]);
    if(k==="motion"||k==="compact")preview();foot();return}});
  m.el.addEventListener("keydown",e=>{if(!["ArrowRight","ArrowLeft","ArrowDown","ArrowUp"].includes(e.key))return;
@@ -1101,7 +1107,7 @@ async function fRun(r,ids){if(!ids.length)return;
   <div class="res">${log.map(l=>`<div class="rrow" style="cursor:default"><div class="st ${l.ok?"ok":"bad"}">${ic(l.ok?"check":"x")}</div><div><b>${esc(l.label)}</b><small>${esc(l.detail)}${l.note?" — "+esc(l.note):""}</small></div></div>`).join("")}</div>`;
  $("#fDone").onclick=()=>{fReset();$("#fName").value="";$("#fPath").value=""};load()}
 $("#fRemove").innerHTML=modesHtml(F.remove).replace('data-rm="none"','data-rm="none" style="display:none"');
-$("#fRemove").onclick=e=>{const t=e.target.closest("[data-rm]");if(!t)return;F.remove=t.dataset.rm;$$("#fRemove .mode").forEach(b=>b.classList.toggle("on",b.dataset.rm===F.remove))};
+$("#fRemove").onclick=e=>{const t=e.target.closest("[data-rm]");if(!t)return;F.remove=t.dataset.rm;syncModes($("#fRemove"),F.remove)};
 fMode("file");
 
 /* ---------- services ---------- */
@@ -1208,7 +1214,8 @@ let appearanceRefresh=null; /* set while Settings is open, so In use badges foll
 function applyLook(){const r=document.documentElement;r.dataset.theme=effectiveTheme(S.set);
  r.dataset.motion=S.set.motion===false?"off":"on";r.dataset.compact=S.set.compact?"on":"off"}
 matchMedia("(prefers-color-scheme: light)").addEventListener("change",()=>{
- if(appearanceOf(S.set).appearance_mode==="device"){applyLook();if(appearanceRefresh)appearanceRefresh()}});
+ if(appearanceOf(S.set).appearance_mode==="device"){applyLook();if(appearanceRefresh)appearanceRefresh();
+  api("/api/settings",{effective_theme:effectiveTheme(S.set)}).catch(()=>{})}}); /* frame follows the OS flip too */
 document.addEventListener("pointerdown",e=>{const b=e.target.closest(".btn,.chip,.seg button,.mseg,.sidebtn,nav button");if(!b||b.classList.contains("off"))return;
  const r=b.getBoundingClientRect(),d=Math.max(r.width,r.height)*2,s=document.createElement("span");s.className="rip";
  s.style.cssText=`width:${d}px;height:${d}px;left:${e.clientX-r.left-d/2}px;top:${e.clientY-r.top-d/2}px`;b.append(s);setTimeout(()=>s.remove(),650)});
@@ -1229,7 +1236,7 @@ document.addEventListener("keydown",e=>{
   setTimeout(()=>e.target.setAttribute("aria-checked",e.target.classList.contains("on")),60)}});
 document.addEventListener("contextmenu",e=>e.preventDefault(),{capture:true});
 document.addEventListener("dragstart",e=>e.preventDefault());
-(async()=>{ping();const st=api("/api/settings",{}).then(v=>{S.set=v;applyLook()}).catch(()=>{});await Promise.all([st,load()]);
+(async()=>{ping();const st=api("/api/settings",{}).then(v=>{S.set=v;applyLook();api("/api/settings",{effective_theme:effectiveTheme(S.set)}).catch(()=>{})}).catch(()=>{});await Promise.all([st,load()]);
  if(S.set&&S.set.update_auto){try{const r=await api("/api/update_check",{});S.upd=r;
   if(r.ok&&r.update){const b=$("#updBadge");if(b)b.classList.add("on");
    toast(`Purge ${r.latest} is available — open Settings to install it quietly`)}}catch(e){}}})();

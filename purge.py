@@ -15,7 +15,7 @@ import datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 # Demo mode (--demo or PURGE_DEMO=1): sample programs only, every destructive
 # action is refused. It exists for screenshots and tests; it is never on by
 # default and ships no fake data into a normal run.
@@ -111,6 +111,204 @@ def _initial_theme(s):
     """Theme to paint before JS runs; Device starts on the dark pick and
     the inline script corrects it from the OS scheme before first paint."""
     return s["light_theme"] if s["appearance_mode"] == "light" else s["dark_theme"]
+
+# Window frame (outside border/titlebar) colours per style. Base values mirror
+# ui/index.html theme variables (--bg/--panel/--line/--a1/--text); a test
+# parses the CSS and fails if these drift. Caption = panel tinted toward the
+# accent, border = the same mix as the CSS --border variable, so the outside
+# frame is the same family as the inside: dark styles get a dark tinted
+# caption with light text, light styles a light caption with dark text.
+FRAME_BASE = {
+    # theme:     (bg,        panel,     line,      accent,    text)
+    "midnight": ("#0a0609", "#120910", "#66283e", "#f43f5e", "#fdf2f5"),
+    "aurora":   ("#05100c", "#081711", "#256b52", "#10b981", "#eefaf4"),
+    "ocean":    ("#040a18", "#071228", "#2b5296", "#3b82f6", "#eff5ff"),
+    "violet":   ("#0c0618", "#130a26", "#563a96", "#8b5cf6", "#f5f0ff"),
+    "ember":    ("#100906", "#180f08", "#7a4a1f", "#f97316", "#fff7ed"),
+    "graphite": ("#0a0b0d", "#0f1114", "#47525f", "#7d92ab", "#f4f6f8"),
+    "sunset":   ("#170a12", "#1e0d18", "#7a3355", "#ec4899", "#fff3f0"),
+    "daylight": ("#eef0f7", "#ffffff", "#d99cae", "#e11d48", "#121521"),
+    "paper":    ("#f5eee4", "#fdfaf4", "#d9b27c", "#b45309", "#211b12"),
+    "ice":      ("#e8f1f8", "#ffffff", "#9cc4e0", "#0284c7", "#0f1d2b"),
+}
+
+
+def _mix(hex_a, hex_b, pct_b):
+    """CSS color-mix(in srgb, A, B pct_b%) for two #rrggbb colours."""
+    a = [int(hex_a[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(hex_b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(
+        f"{round(x + (y - x) * pct_b / 100):02x}" for x, y in zip(a, b))
+
+
+def frame_colors(theme):
+    """Outside-frame colours for one style: caption, border, caption text,
+    and the startup background (the style's --bg, so no white/black flash)."""
+    if theme not in FRAME_BASE:
+        theme = "midnight"
+    bg, panel, line, accent, text = FRAME_BASE[theme]
+    dark = theme in DARK_THEMES
+    return {
+        "theme": theme, "dark": dark,
+        # Dark caption carries more accent tint so the frame reads as part of
+        # the app; light caption stays near-white/cream with a hint of tint.
+        "caption": _mix(panel, accent, 16 if dark else 7),
+        "border": _mix(line, accent, 34),  # == CSS --border
+        "text": text,
+        "background": bg,
+    }
+
+
+def _effective_theme(s, os_light=None, hint=None):
+    """The style actually on screen for settings s. Device follows the OS;
+    hint is the UI's own effective style (it knows the OS scheme first, e.g.
+    on a live OS flip) and is trusted only in Device mode."""
+    mode = s.get("appearance_mode")
+    if mode == "dark":
+        return s.get("dark_theme") if s.get("dark_theme") in DARK_THEMES else "midnight"
+    if mode == "light":
+        return s.get("light_theme") if s.get("light_theme") in LIGHT_THEMES else "daylight"
+    if hint in THEMES:
+        return hint
+    if os_light is None:
+        os_light = _os_light()
+    if os_light:
+        return s.get("light_theme") if s.get("light_theme") in LIGHT_THEMES else "daylight"
+    return s.get("dark_theme") if s.get("dark_theme") in DARK_THEMES else "midnight"
+
+
+def _frame_log(msg):
+    """Best-effort frame diagnostics; never breaks the app."""
+    try:
+        p = os.path.join(DATA, "frame.log")
+        if os.path.exists(p) and os.path.getsize(p) > 65536:
+            os.remove(p)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(f"{dt.datetime.now().isoformat(timespec='seconds')} {msg}\n")
+    except Exception:
+        pass
+
+
+def _os_light():
+    """True if Windows apps are in light mode, False if dark, None unknown."""
+    try:
+        with wr.OpenKey(wr.HKEY_CURRENT_USER,
+                        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return bool(wr.QueryValueEx(k, "AppsUseLightTheme")[0])
+    except Exception:
+        return None
+
+
+_WINDOW = None  # pywebview window while the native window is open
+
+
+def _find_hwnd(user32=None, window=None):
+    """HWND of Purge's own native window, or None. Tries the pywebview
+    window's native handle first, then FindWindow by exact title verified
+    against our own pid (never another app's window), then EnumWindows."""
+    win = window if window is not None else _WINDOW
+    try:
+        handle = win.native.Handle
+        hwnd = int(handle.ToInt64()) if hasattr(handle, "ToInt64") else int(handle)
+        if hwnd:
+            return hwnd
+    except Exception:
+        pass
+    try:
+        u = user32 if user32 is not None else ctypes.windll.user32
+    except Exception:
+        return None
+    def own(hwnd):
+        try:
+            pid = ctypes.c_ulong(0)
+            u.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+            return pid.value == os.getpid()
+        except Exception:
+            return False
+    try:
+        hwnd = u.FindWindowW(None, "Purge")
+        hwnd = int(hwnd.value) if hasattr(hwnd, "value") else int(hwnd or 0)
+        if hwnd and own(hwnd):
+            return hwnd
+    except Exception:
+        pass
+    try:
+        found = []
+        proto = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def cb(hwnd, _lparam):
+            try:
+                buf = ctypes.create_unicode_buffer(64)
+                u.GetWindowTextW(ctypes.c_void_p(hwnd), buf, 64)
+                if buf.value == "Purge" and own(hwnd):
+                    found.append(int(hwnd))
+                    return False
+            except Exception:
+                pass
+            return True
+        u.EnumWindows(proto(cb), None)
+        if found:
+            return found[0]
+    except Exception:
+        pass
+    return None
+
+
+def _colorref(hex_color):
+    """#rrggbb -> Windows COLORREF DWORD (0x00BBGGRR)."""
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    return (b << 16) | (g << 8) | r
+
+
+def apply_frame(theme=None, s=None, hint=None, hwnd=None, dwm=None, user32=None):
+    """Paint the outside window frame (titlebar + border) for the active
+    style via DWM. Non-fatal by design: any failure is logged to frame.log
+    and the app carries on with whatever frame Windows gives it.
+    Attributes: 20 immersive dark (fallback 19 on older Windows 10),
+    35 caption colour, 34 border colour, 36 caption text colour
+    (caption/border/text are Windows 11; older Windows keeps immersive)."""
+    if theme is None:
+        theme = _effective_theme(s if s is not None else settings(), hint=hint)
+    colors = frame_colors(theme)
+    result = {"ok": False, "theme": theme, "colors": colors, "applied": []}
+    if dwm is None and sys.platform != "win32":
+        result["skipped"] = "not-windows"
+        return result
+    try:
+        if hwnd is None:
+            hwnd = _find_hwnd(user32=user32)
+        if not hwnd:
+            result["skipped"] = "no-window"
+            _frame_log(f"frame {theme}: no native window found, skipped")
+            return result
+        if dwm is None:
+            dwm = ctypes.WinDLL("dwmapi")
+        def set_attr(attr, value, ctype):
+            v = ctype(value)
+            hr = dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), attr,
+                                           ctypes.byref(v), ctypes.sizeof(v))
+            return int(hr or 0) == 0
+        dark = 1 if colors["dark"] else 0
+        if set_attr(20, dark, ctypes.c_int) or set_attr(19, dark, ctypes.c_int):
+            result["applied"].append(20)
+        for attr, key in ((35, "caption"), (34, "border"), (36, "text")):
+            if set_attr(attr, _colorref(colors[key]), ctypes.c_uint):
+                result["applied"].append(attr)
+        # Ask Windows to redraw the frame now (SWP_FRAMECHANGED, no move/size).
+        try:
+            u = user32 if user32 is not None else ctypes.windll.user32
+            u.SetWindowPos(ctypes.c_void_p(hwnd), None, 0, 0, 0, 0,
+                           0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+        except Exception:
+            pass
+        result["ok"] = bool(result["applied"])
+        if not result["ok"]:
+            _frame_log(f"frame {theme}: DWM rejected every attribute")
+        return result
+    except Exception as e:
+        result["error"] = f"{type(e).__name__}: {e}"
+        _frame_log(f"frame {theme}: {result['error']}")
+        return result
+
 APPS, JOBS = {}, {}
 LAST_PING = 0.0
 BYE_AT = 0.0
@@ -4019,6 +4217,12 @@ def api_settings(q, b):
             s["theme"] = b["theme"]
         _appearance(s)
         save_json("settings.json", s)
+    # Outside frame follows appearance live (also on the UI's first sync and
+    # on a Device-mode OS flip, which arrive as effective_theme hints).
+    try:
+        apply_frame(s=s, hint=(b or {}).get("effective_theme"))
+    except Exception:
+        pass
     return s
 
 
@@ -4249,18 +4453,40 @@ def elevate_now():
 
 def run_native(url):
     """Show Purge in its own app window (needs `pip install pywebview` + the WebView2 runtime). Blocks until closed."""
-    global NATIVE
+    global NATIVE, _WINDOW
     try:
         import webview
     except Exception:
         return False
     try:
         NATIVE = True
-        webview.create_window("Purge", url, width=1280, height=820, min_size=(980, 620), background_color="#060607")
-        webview.start(gui="edgechromium")
+        # Startup colours from saved appearance: no white/black flash, and
+        # the outside frame is painted as soon as the window exists.
+        eff = _effective_theme(settings())
+        win = webview.create_window("Purge", url, width=1280, height=820,
+                                    min_size=(980, 620),
+                                    background_color=frame_colors(eff)["background"])
+        _WINDOW = win
+        def paint_frame(*_a):
+            try:
+                apply_frame(s=settings())
+            except Exception:
+                pass
+        for event in ("shown", "loaded"):
+            try:
+                getattr(win.events, event).__iadd__(paint_frame)
+            except Exception:
+                pass
+        # Belt and braces if an events API differs: one delayed repaint.
+        threading.Timer(1.0, paint_frame).start()
+        try:
+            webview.start(gui="edgechromium")
+        finally:
+            _WINDOW = None
         return True
     except Exception:
         NATIVE = False
+        _WINDOW = None
         return False
 
 

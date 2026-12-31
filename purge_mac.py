@@ -34,7 +34,7 @@ import datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 APP = "Purge"
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 UI_DIR = os.path.join(BASE_DIR, "ui")
@@ -85,6 +85,139 @@ def _initial_theme(s):
     """Theme to paint before JS runs; Device starts on the dark pick and
     the inline script corrects it from the OS scheme before first paint."""
     return s["light_theme"] if s["appearance_mode"] == "light" else s["dark_theme"]
+
+# Window frame (outside border/titlebar) colours per style. Base values mirror
+# ui/index.html theme variables (--bg/--panel/--line/--a1/--text); a test
+# parses the CSS and fails if these drift. Caption = panel tinted toward the
+# accent, border = the same mix as the CSS --border variable, so the outside
+# frame is the same family as the inside: dark styles get a dark tinted
+# caption with light text, light styles a light caption with dark text.
+FRAME_BASE = {
+    # theme:     (bg,        panel,     line,      accent,    text)
+    "midnight": ("#0a0609", "#120910", "#66283e", "#f43f5e", "#fdf2f5"),
+    "aurora":   ("#05100c", "#081711", "#256b52", "#10b981", "#eefaf4"),
+    "ocean":    ("#040a18", "#071228", "#2b5296", "#3b82f6", "#eff5ff"),
+    "violet":   ("#0c0618", "#130a26", "#563a96", "#8b5cf6", "#f5f0ff"),
+    "ember":    ("#100906", "#180f08", "#7a4a1f", "#f97316", "#fff7ed"),
+    "graphite": ("#0a0b0d", "#0f1114", "#47525f", "#7d92ab", "#f4f6f8"),
+    "sunset":   ("#170a12", "#1e0d18", "#7a3355", "#ec4899", "#fff3f0"),
+    "daylight": ("#eef0f7", "#ffffff", "#d99cae", "#e11d48", "#121521"),
+    "paper":    ("#f5eee4", "#fdfaf4", "#d9b27c", "#b45309", "#211b12"),
+    "ice":      ("#e8f1f8", "#ffffff", "#9cc4e0", "#0284c7", "#0f1d2b"),
+}
+
+
+def _mix(hex_a, hex_b, pct_b):
+    """CSS color-mix(in srgb, A, B pct_b%) for two #rrggbb colours."""
+    a = [int(hex_a[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(hex_b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(
+        f"{round(x + (y - x) * pct_b / 100):02x}" for x, y in zip(a, b))
+
+
+def frame_colors(theme):
+    """Outside-frame colours for one style: caption, border, caption text,
+    and the startup background (the style's --bg, so no white/black flash)."""
+    if theme not in FRAME_BASE:
+        theme = "midnight"
+    bg, panel, line, accent, text = FRAME_BASE[theme]
+    dark = theme in DARK_THEMES
+    return {
+        "theme": theme, "dark": dark,
+        # Dark caption carries more accent tint so the frame reads as part of
+        # the app; light caption stays near-white/cream with a hint of tint.
+        "caption": _mix(panel, accent, 16 if dark else 7),
+        "border": _mix(line, accent, 34),  # == CSS --border
+        "text": text,
+        "background": bg,
+    }
+
+
+def _effective_theme(s, os_light=None, hint=None):
+    """The style actually on screen for settings s. Device follows the OS;
+    hint is the UI's own effective style (it knows the OS scheme first, e.g.
+    on a live OS flip) and is trusted only in Device mode."""
+    mode = s.get("appearance_mode")
+    if mode == "dark":
+        return s.get("dark_theme") if s.get("dark_theme") in DARK_THEMES else "midnight"
+    if mode == "light":
+        return s.get("light_theme") if s.get("light_theme") in LIGHT_THEMES else "daylight"
+    if hint in THEMES:
+        return hint
+    if os_light is None:
+        os_light = _os_light()
+    if os_light:
+        return s.get("light_theme") if s.get("light_theme") in LIGHT_THEMES else "daylight"
+    return s.get("dark_theme") if s.get("dark_theme") in DARK_THEMES else "midnight"
+
+
+def _frame_log(msg):
+    """Best-effort frame diagnostics; never breaks the app."""
+    try:
+        p = os.path.join(DATA, "frame.log")
+        if os.path.exists(p) and os.path.getsize(p) > 65536:
+            os.remove(p)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(f"{dt.datetime.now().isoformat(timespec='seconds')} {msg}\n")
+    except Exception:
+        pass
+
+
+_OS_LIGHT_CACHE = [0.0, None]
+
+
+def _os_light():
+    """True if macOS is in light appearance. Cached briefly: this runs on
+    settings saves, and a live OS flip arrives from the UI as a hint."""
+    now = time.time()
+    if now - _OS_LIGHT_CACHE[0] < 5 and _OS_LIGHT_CACHE[1] is not None:
+        return _OS_LIGHT_CACHE[1]
+    light = True  # no AppleInterfaceStyle key == light appearance
+    try:
+        r = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"],
+                           capture_output=True, text=True, timeout=2)
+        light = "dark" not in (r.stdout or "").strip().lower()
+    except Exception:
+        pass
+    _OS_LIGHT_CACHE[0], _OS_LIGHT_CACHE[1] = now, light
+    return light
+
+
+_WINDOW = None  # pywebview window while the native window is open
+
+
+def apply_frame(theme=None, s=None, hint=None, window=None, appkit=None):
+    """Match the macOS window appearance (titlebar/traffic-light area) to the
+    mode: Dark forces dark aqua, Light forces aqua, Device clears the
+    override so the window follows macOS live. macOS has no per-style
+    caption tint API, so the style colours stay inside the app there.
+    Non-fatal: failures are logged to frame.log and the app carries on."""
+    st = s if s is not None else settings()
+    if theme is None:
+        theme = _effective_theme(st, hint=hint)
+    mode = st.get("appearance_mode")
+    name = ("NSAppearanceNameDarkAqua" if mode == "dark" else
+            "NSAppearanceNameAqua" if mode == "light" else None)
+    result = {"ok": False, "theme": theme, "mode": mode, "appearance": name,
+              "colors": frame_colors(theme)}
+    win = window if window is not None else _WINDOW
+    native = getattr(win, "native", None)
+    if native is None:
+        result["skipped"] = "no-window"
+        return result
+    try:
+        if appkit is None:
+            import AppKit as appkit  # pyobjc, bundled with pywebview on macOS
+        appearance = (appkit.NSAppearance.appearanceNamed_(name)
+                      if name else None)
+        native.setAppearance_(appearance)
+        result["ok"] = True
+        return result
+    except Exception as e:
+        result["error"] = f"{type(e).__name__}: {e}"
+        _frame_log(f"frame {theme}/{mode}: {result['error']}")
+        return result
+
 APPS, JOBS = {}, {}
 LAST_PING = 0.0
 BYE_AT = 0.0
@@ -1336,6 +1469,12 @@ def api_settings(q, b):
             s["theme"] = b["theme"]
         _appearance(s)
         save_json("settings.json", s)
+    # Window appearance follows the mode live (also on the UI's first sync
+    # and on a Device-mode OS flip, which arrive as effective_theme hints).
+    try:
+        apply_frame(s=s, hint=(b or {}).get("effective_theme"))
+    except Exception:
+        pass
     return s
 
 
@@ -1643,19 +1782,39 @@ def open_url(url):
 
 def run_native(url):
     """Own window via pywebview (WKWebView on macOS). Falls back to the browser."""
-    global NATIVE
+    global NATIVE, _WINDOW
     try:
         import webview
     except Exception:
         return False
     try:
         NATIVE = True
-        webview.create_window("Purge", url, width=1220, height=800, min_size=(900, 600),
-                              background_color="#080809")
-        webview.start(gui="cocoa")
+        # Startup colours from saved appearance: no white/black flash, and
+        # the window appearance is set as soon as the window exists.
+        eff = _effective_theme(settings())
+        win = webview.create_window("Purge", url, width=1220, height=800,
+                                    min_size=(900, 600),
+                                    background_color=frame_colors(eff)["background"])
+        _WINDOW = win
+        def paint_frame(*_a):
+            try:
+                apply_frame(s=settings())
+            except Exception:
+                pass
+        for event in ("shown", "loaded"):
+            try:
+                getattr(win.events, event).__iadd__(paint_frame)
+            except Exception:
+                pass
+        threading.Timer(1.0, paint_frame).start()
+        try:
+            webview.start(gui="cocoa")
+        finally:
+            _WINDOW = None
         return True
     except Exception:
         NATIVE = False
+        _WINDOW = None
         return False
 
 

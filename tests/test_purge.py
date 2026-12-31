@@ -81,7 +81,7 @@ class TestSafety(unittest.TestCase):
 
 class TestVersionAndUpdates(unittest.TestCase):
     def test_version_is_2(self):
-        self.assertEqual(purge.VERSION, "2.1.0")
+        self.assertEqual(purge.VERSION, "2.1.1")
 
     def test_update_available(self):
         r = purge.check_update(fetch=lambda u: {"tag_name": "v2.2.0", "html_url": "https://example.invalid/r"})
@@ -139,7 +139,7 @@ class TestPackaging(unittest.TestCase):
         self.assertIn(r"DefaultDirName={autopf}\Purge", iss)
         self.assertIn("UninstallDisplayIcon", iss)
         self.assertIn("desktopicon", iss)
-        self.assertIn("2.1.0", iss)
+        self.assertIn("2.1.1", iss)
 
     def test_icon_assets_exist(self):
         for name in ("purge.svg", "purge.ico", "purge-256.png", "purge-512.png"):
