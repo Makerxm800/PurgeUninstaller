@@ -10,6 +10,8 @@ GitHub builds this for both Apple Silicon and Intel - see
 
 import os
 
+# Whole ui/ tree ships, including ui/fonts/*.woff2 (bundled Plus Jakarta Sans
+# + JetBrains Mono) and their OFL license texts — the app needs no network for fonts.
 datas = [("ui", "ui")]
 binaries = []
 hiddenimports = ["plistlib"]
@@ -76,12 +78,12 @@ app = BUNDLE(
     name="Purge.app",
     icon=None,
     bundle_identifier="com.makerxm800.purge",
-    version="2.0.0",
+    version="2.1.0",
     info_plist={
         "CFBundleName": "Purge",
         "CFBundleDisplayName": "Purge",
-        "CFBundleShortVersionString": "2.0.0",
-        "CFBundleVersion": "2.0.0",
+        "CFBundleShortVersionString": "2.1.0",
+        "CFBundleVersion": "2.1.0",
         "NSHighResolutionCapable": True,
         "LSMinimumSystemVersion": "11.0",
         "NSHumanReadableCopyright": "Copyright (c) Makerxm800",

@@ -34,14 +34,57 @@ import datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 APP = "Purge"
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 UI_DIR = os.path.join(BASE_DIR, "ui")
 DATA = os.path.join(os.path.expanduser("~"), "Library", "Application Support", APP)
 os.makedirs(DATA, exist_ok=True)
 
-THEMES = ("system", "midnight", "aurora", "ocean", "violet", "ember", "light", "paper")
+# Appearance: a mode (dark / light / device) plus one remembered theme per
+# side, so Device mode switches between exactly the two themes picked.
+# Older versions stored a single "theme" (and a dead "accent" that no UI
+# ever used); settings() migrates it and keeps writing the derived legacy
+# "theme" value so an older Purge still opens with the same look.
+APPEARANCE_MODES = ("dark", "light", "device")
+DARK_THEMES = ("midnight", "aurora", "ocean", "violet", "ember", "graphite", "sunset")
+LIGHT_THEMES = ("daylight", "paper", "ice")
+THEMES = DARK_THEMES + LIGHT_THEMES  # every real theme (no "system" card)
+
+
+def _appearance(s):
+    """Normalize the appearance keys in settings dict s, migrating the
+    legacy single "theme" value; refresh the derived legacy "theme"."""
+    if s.get("appearance_mode") not in APPEARANCE_MODES:
+        old = s.get("theme")
+        if old in DARK_THEMES or old == "dark":
+            s["appearance_mode"] = "dark"
+            s["dark_theme"] = old if old in DARK_THEMES else "midnight"
+        elif old in ("light", "paper"):
+            s["appearance_mode"] = "light"
+            s["light_theme"] = "daylight" if old == "light" else "paper"
+        elif old in ("system", "match"):
+            s["appearance_mode"] = "device"
+        else:  # fresh install or unknown value: follow the system
+            s["appearance_mode"] = "device"
+    if s.get("dark_theme") not in DARK_THEMES:
+        s["dark_theme"] = "midnight"
+    if s.get("light_theme") == "light":  # renamed: Light is the mode now
+        s["light_theme"] = "daylight"
+    if s.get("light_theme") not in LIGHT_THEMES:
+        s["light_theme"] = "daylight"
+    mode = s["appearance_mode"]
+    s["theme"] = (s["dark_theme"] if mode == "dark" else
+                  "system" if mode == "device" else
+                  "light" if s["light_theme"] == "daylight" else "paper")
+    s.pop("accent", None)  # dead setting: stored for years, never applied
+    return s
+
+
+def _initial_theme(s):
+    """Theme to paint before JS runs; Device starts on the dark pick and
+    the inline script corrects it from the OS scheme before first paint."""
+    return s["light_theme"] if s["appearance_mode"] == "light" else s["dark_theme"]
 APPS, JOBS = {}, {}
 LAST_PING = 0.0
 BYE_AT = 0.0
@@ -77,13 +120,11 @@ def save_json(name, obj):
 
 def settings():
     s = {"restore": False, "autoscan": True, "confirm": True, "autoclean": False,
-         "rc_auto": False, "always_admin": False, "theme": "aurora",
-         "accent": "crimson", "motion": True, "compact": False, "update_auto": False}
+         "rc_auto": False, "always_admin": False, "dark_theme": "midnight",
+         "light_theme": "daylight", "motion": True, "compact": False, "update_auto": False,
+         "remove_mode": "everything", "undo_backup": True}
     s.update(load_json("settings.json", {}))
-    if s.get("theme") == "dark":
-        s["theme"] = "midnight"
-    if s.get("theme") not in THEMES:
-        s["theme"] = "midnight"
+    _appearance(s)
     return s
 
 
@@ -747,7 +788,7 @@ def api_adv_scan(q, b):
         targets = [APPS[i] for i in b.get("ids", []) if i in APPS and not APPS[i].get("driver")]
         if not targets:
             return dict(error="Nothing to scan for these.")
-        return dict(job=new_job(adv_scan_job, targets))
+        return dict(job=new_job(adv_scan_job, targets, b.get("remove_mode") if b.get("remove_mode") in ("everything", "files") else "everything"))
     path = os.path.expanduser(str(b.get("path", "")).strip().strip('"'))
     if mode == "file":
         if not path or not os.path.isfile(path):
@@ -756,7 +797,7 @@ def api_adv_scan(q, b):
             return dict(error="That file belongs to macOS or to Purge, so it is protected.")
         name = str(b.get("name", "")).strip() or clean_name(os.path.splitext(os.path.basename(path))[0])
         fake = dict(id="file:" + path, name=name, loc="", exe=path, comments="", size=0)
-        return dict(job=new_job(adv_scan_job, [fake]))
+        return dict(job=new_job(adv_scan_job, [fake], b.get("remove_mode") if b.get("remove_mode") in ("everything", "files") else "everything"))
     if mode == "folder":
         if not path or not os.path.isdir(path):
             return dict(error="Choose an existing folder first.")
@@ -764,11 +805,11 @@ def api_adv_scan(q, b):
             return dict(error="That is a personal or system folder, or it contains Purge. Pick the app's own folder.")
         name = str(b.get("name", "")).strip() or clean_name(os.path.basename(path))
         fake = dict(id="folder:" + path, name=name, loc=path, exe="", comments="", size=dir_size(path))
-        return dict(job=new_job(adv_scan_job, [fake]))
+        return dict(job=new_job(adv_scan_job, [fake], b.get("remove_mode") if b.get("remove_mode") in ("everything", "files") else "everything"))
     return dict(error="Unknown mode.")
 
 
-def adv_scan_job(job, targets):
+def adv_scan_job(job, targets, remove_mode="everything"):
     items, seen = [], set()
     notes = []
 
@@ -792,11 +833,13 @@ def adv_scan_job(job, targets):
                         add(it)
             except Exception:
                 pass
+    if remove_mode == "files":  # Files & folders only: nothing else is even offered
+        items = [i for i in items if i["group"] == "Files & folders"]
     items.sort(key=lambda i: (GROUPS.index(i["group"]) if i["group"] in GROUPS else 99, i["label"].lower()))
     for i, it in enumerate(items):
         it["id"] = str(i)
     pid = uuid.uuid4().hex[:12]
-    ADV[pid] = dict(items={i["id"]: i for i in items}, name=", ".join(t["name"] for t in targets)[:120])
+    ADV[pid] = dict(items={i["id"]: i for i in items}, name=", ".join(t["name"] for t in targets)[:120], remove_mode=remove_mode)
     for old in list(ADV)[:-8]:
         ADV.pop(old, None)
     keep = ("id", "kind", "group", "label", "detail", "checked", "size", "warn")
@@ -845,20 +888,157 @@ def apply_item(it):
     return False, "unknown"
 
 
+
+# ---------------------------------------------------------------- undo list
+# Same contract as Windows: removals are recorded, files/folders/plists are
+# moved to a backup area instead of deleted (500 MB per-item cap), and
+# anything that cannot come back is labelled Can't undo with the reason.
+UNDO_DIR = os.path.join(DATA, "backups", "undo")
+os.makedirs(UNDO_DIR, exist_ok=True)
+UNDO_CAP = 500 * 1024 ** 2
+
+
+def _undo_sessions():
+    return load_json("undo.json", [])
+
+
+def _save_undo_session(sess):
+    if not sess["items"]:
+        return None
+    sessions = _undo_sessions()
+    sessions.insert(0, sess)
+    for old in sessions[100:]:
+        shutil.rmtree(os.path.join(UNDO_DIR, old["id"]), ignore_errors=True)
+    save_json("undo.json", sessions[:100])
+    return sess["id"]
+
+
+def _backup_item(sess, it):
+    """Returns (record, moved). moved=True: quarantined, removal already done."""
+    rec = dict(label=it.get("label", ""), detail=it.get("detail", ""), kind=it.get("kind", ""),
+               group=it.get("group", ""), size=it.get("size", 0) or 0,
+               undoable=False, reason="", status="")
+    if it.get("kind") == "process":
+        rec["reason"] = "A stopped program can't be un-stopped — just launch it again"
+        return rec, False
+    path = it.get("path", "")
+    if not path or not os.path.exists(path):
+        rec["reason"] = "Already gone when Purge checked"
+        return rec, False
+    size = dir_size(path) if os.path.isdir(path) else os.path.getsize(path)
+    rec["size"] = size
+    if size > UNDO_CAP:
+        rec["reason"] = f"Too large to back up (over {UNDO_CAP // 1024 ** 2} MB) — deleted permanently"
+        return rec, False
+    try:
+        dest_dir = os.path.join(UNDO_DIR, sess["id"])
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, f"{len(sess['items']):03d}-" + os.path.basename(path.rstrip("/")))
+        shutil.move(path, dest)
+    except OSError as e:
+        rec["reason"] = f"Backup failed before removal ({type(e).__name__})"
+        return rec, False
+    rec.update(undoable=True, orig=path, stored=dest)
+    return rec, True
+
+
+def _restore_item(rec):
+    stored, orig = rec.get("stored", ""), rec.get("orig", "")
+    if not stored or not os.path.exists(stored):
+        return False, "Backup is gone"
+    dest = orig
+    if os.path.exists(dest):
+        dest = orig + " (restored by Purge)"
+        n = 2
+        while os.path.exists(dest):
+            dest = f"{orig} (restored by Purge {n})"
+            n += 1
+    try:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.move(stored, dest)
+    except OSError as e:
+        return False, str(e)
+    return True, "" if dest == orig else f"Restored as {os.path.basename(dest)} (original name was taken)"
+
+
+def api_undo(q, b):
+    out = []
+    for sess in _undo_sessions():
+        items = [dict(label=i["label"], detail=i["detail"], group=i["group"], size=i.get("size", 0),
+                      undoable=i["undoable"], reason=i.get("reason", ""), status=i.get("status", ""))
+                 for i in sess["items"]]
+        out.append(dict(id=sess["id"], t=sess["t"], name=sess["name"], tool=sess["tool"],
+                        mode=sess.get("mode", ""), status=sess.get("status", "removed"), items=items,
+                        count=len(items), size=sum(i["size"] for i in items),
+                        undoable=sum(1 for i in items if i["undoable"] and not i["status"])))
+    return dict(items=out, backup_size=dir_size(UNDO_DIR), cap=UNDO_CAP,
+                backup_dir=UNDO_DIR, enabled=True)
+
+
+def api_undo_restore(q, b):
+    sessions = _undo_sessions()
+    sess = next((x for x in sessions if x["id"] == b.get("id")), None)
+    if not sess:
+        return dict(ok=False, msg="That removal is no longer in the Undo list.")
+    ok = bad = 0
+    results = []
+    for rec in sess["items"]:
+        if not rec["undoable"] or rec.get("status") == "restored":
+            continue
+        good, note = _restore_item(rec)
+        rec["status"] = "restored" if good else "failed"
+        rec["reason"] = note or rec.get("reason", "")
+        ok += good
+        bad += not good
+        results.append(dict(label=rec["label"], ok=good, note=note))
+    sess["status"] = "restored" if bad == 0 else "partial"
+    save_json("undo.json", sessions)
+    return dict(ok=bad == 0, restored=ok, failed=bad, results=results)
+
+
+def api_undo_clear(q, b):
+    sessions = _undo_sessions()
+    for sess in sessions:
+        if b.get("id") and sess["id"] != b["id"]:
+            continue
+        shutil.rmtree(os.path.join(UNDO_DIR, sess["id"]), ignore_errors=True)
+        for rec in sess["items"]:
+            if rec["undoable"] and rec.get("status") != "restored":
+                rec["undoable"] = False
+                rec["reason"] = "Backup cleared"
+        if sess.get("status") == "removed":
+            sess["status"] = "cleared"
+    save_json("undo.json", sessions)
+    return dict(ok=True, backup_size=dir_size(UNDO_DIR))
+
+
 def adv_apply_job(job, pid, ids):
     plan = ADV.get(pid)
     if not plan:
         JOBS[job] = dict(state="done", error="That scan expired - run it again.")
         return
     todo = [plan["items"][i] for i in ids if i in plan["items"]]
+    if plan.get("remove_mode") == "files":
+        todo = [i for i in todo if i["group"] == "Files & folders"]
+    mode = plan.get("remove_mode", "everything")
+    sess = dict(id=uuid.uuid4().hex[:12], t=dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                name=plan["name"] or "Advanced scan",
+                tool="Files & folders only" if mode == "files" else "Remove everything",
+                mode=mode, items=[], status="removed")
     ok = bad = freed = 0
     log = []
     for n, it in enumerate(todo):
-        JOBS[job] = dict(state="running", step=n, total=len(todo), label=it["label"], log=log)
-        try:
-            good, note = apply_item(it)
-        except Exception as e:
-            good, note = False, str(e)
+        JOBS[job] = dict(state="running", step=n, total=len(todo), label=it["label"])
+        rec, moved = _backup_item(sess, it)
+        if moved:
+            good, note = True, "moved to Purge backup (Undo can bring it back)"
+        else:
+            try:
+                good, note = apply_item(it)
+            except Exception as e:
+                good, note = False, str(e)
+        if good:
+            sess["items"].append(rec)
         if good:
             ok += 1
             freed += int(it.get("size") or 0)
@@ -866,8 +1046,9 @@ def adv_apply_job(job, pid, ids):
         else:
             bad += 1
             log.append(f"✗ {it['label']} — {note}")
+    undo_id = _save_undo_session(sess)
     add_history(dict(type="clean", name=plan["name"] or "Advanced scan", ok=bad == 0, count=ok, size=freed))
-    JOBS[job] = dict(state="done", ok=ok, failed=bad, freed=freed, log=log)
+    JOBS[job] = dict(state="done", ok=ok, failed=bad, freed=freed, log=log, undo_id=undo_id)
 
 
 def api_adv_apply(q, b):
@@ -1138,13 +1319,22 @@ def api_updates_open(q, b):
 def api_settings(q, b):
     s = settings()
     if b:
-        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact", "update_auto"):
+        for k in ("restore", "autoscan", "confirm", "autoclean", "rc_auto", "motion", "always_admin", "compact", "update_auto", "undo_backup"):
             if k in b:
                 s[k] = bool(b[k])
-        if b.get("theme") in THEMES:
+        if b.get("remove_mode") in ("everything", "files", "none"):
+            s["remove_mode"] = b["remove_mode"]
+        if b.get("appearance_mode") in APPEARANCE_MODES:
+            s["appearance_mode"] = b["appearance_mode"]
+        if b.get("dark_theme") in DARK_THEMES:
+            s["dark_theme"] = b["dark_theme"]
+        if b.get("light_theme") in LIGHT_THEMES or b.get("light_theme") == "light":
+            s["light_theme"] = "daylight" if b["light_theme"] == "light" else b["light_theme"]
+        if b.get("theme") in THEMES + ("system", "match", "dark", "light"):
+            # legacy single-theme payload from an older UI: map it over
+            s.pop("appearance_mode", None)
             s["theme"] = b["theme"]
-        if b.get("accent") in ("crimson", "violet", "blue", "emerald", "amber"):
-            s["accent"] = b["accent"]
+        _appearance(s)
         save_json("settings.json", s)
     return s
 
@@ -1193,22 +1383,60 @@ def api_mode(q, b):
     return dict(native=NATIVE, platform="mac")
 
 def _ver_tuple(v):
-    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
-def api_update_check(q, b):
-    """Manual update check against GitHub releases; never installs anything."""
+    parts = [int(x) for x in re.findall(r"\d+", str(v))[:3]]
+    return tuple(parts + [0] * (3 - len(parts)))
+def _trim_notes(body, limit=900):
+    lines = []
+    for raw in str(body or "").splitlines():
+        line = raw.strip().lstrip("#").strip()
+        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
+        line = line.replace("**", "").replace("`", "")
+        if line:
+            lines.append(line)
+    text = "\n".join(lines)
+    return text[:limit].rstrip() + ("…" if len(text) > limit else "")
+def check_update(fetch=None):
+    """Manual update check against GitHub releases.
+
+    macOS is honest about this: Purge checks and shows the release notes,
+    but it does not silently replace its own app bundle (an unsigned bundle
+    swapped under a running app is exactly how you get a broken install).
+    The button opens the download page; you drag the new Purge.app in.
+    Settings and Undo backups in ~/Library/Application Support/Purge stay.
+    """
+    url = "https://api.github.com/repos/Makerxm800/PurgeUninstaller/releases/latest"
     try:
-        import urllib.request
-        req = urllib.request.Request(
-            "https://api.github.com/repos/Makerxm800/PurgeUninstaller/releases/latest",
-            headers={"User-Agent": f"Purge/{VERSION}", "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        latest = str(data.get("tag_name", "")).lstrip("vV")
+        if fetch is None:
+            import urllib.request
+            req = urllib.request.Request(url, headers={"User-Agent": f"Purge/{VERSION}",
+                                                        "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.loads(r.read().decode("utf-8"))
+        else:
+            data = fetch(url)
+        latest = str(data.get("tag_name", "")).strip().lstrip("vV")
+        if not re.fullmatch(r"\d+(\.\d+){1,2}", latest):
+            return dict(ok=False, current=VERSION, platform="mac",
+                        msg="GitHub answered with a release Purge could not read.")
+        page = str(data.get("html_url") or "")
+        if not page.startswith("https://github.com/Makerxm800/PurgeUninstaller/releases"):
+            page = "https://github.com/Makerxm800/PurgeUninstaller/releases"
         return dict(ok=True, current=VERSION, latest=latest,
-                    update=_ver_tuple(latest) > _ver_tuple(VERSION),
-                    url=data.get("html_url") or "https://github.com/Makerxm800/PurgeUninstaller/releases")
+                    update=_ver_tuple(latest) > _ver_tuple(VERSION), url=page,
+                    platform="mac", can_silent=False, portable=False, all_users=False,
+                    asset=None, notes=_trim_notes(data.get("body")),
+                    msg="On macOS, updates are installed from the download page "
+                        "(drag the new Purge.app into Applications).")
     except Exception as e:
-        return dict(ok=False, current=VERSION, msg=f"Could not check for updates: {e}")
+        return dict(ok=False, current=VERSION, platform="mac",
+                    msg=f"Could not check for updates: {e}")
+def api_update_check(q, b):
+    return check_update()
+def api_update_install(q, b):
+    # Same endpoint as Windows so the shared UI works; macOS never pretends
+    # to install silently.
+    return dict(ok=False, msg="On macOS, download the new version from the "
+                              "release page and drag Purge.app into Applications.")
 def api_open_releases(q, b):
     run(["open", "https://github.com/Makerxm800/PurgeUninstaller/releases"], timeout=10)
     return dict(ok=True)
@@ -1309,6 +1537,7 @@ ROUTES = {"/api/apps": api_apps, "/api/size": api_size, "/api/uninstall": api_un
           "/api/startup": api_startup, "/api/startup_toggle": api_startup_toggle,
           "/api/startup_del": api_startup_del, "/api/settings": api_settings,
           "/api/history": api_history, "/api/history_clear": api_history_clear,
+          "/api/undo": api_undo, "/api/undo/restore": api_undo_restore, "/api/undo/clear": api_undo_clear,
           "/api/ping": api_ping, "/api/bye": api_bye, "/api/quit": api_quit,
           "/api/relaunch_admin": api_relaunch_admin, "/api/adv/scan": api_adv_scan,
           "/api/adv/apply": api_adv_apply, "/api/reg/areas": api_reg_areas,
@@ -1320,9 +1549,12 @@ ROUTES = {"/api/apps": api_apps, "/api/size": api_size, "/api/uninstall": api_un
           "/api/store": api_store, "/api/drivers": api_drivers, "/api/mode": api_mode,
           "/api/open_browser": api_open_browser, "/api/save_csv": api_save_csv,
           "/api/update_check": api_update_check, "/api/open_releases": api_open_releases,
+          "/api/update_install": api_update_install,
           "/api/junk/scan": api_junk_scan, "/api/junk/clean": api_junk_clean}
 
-STATIC = {"/logo.png": ("logo.png", "image/png"), "/favicon.png": ("logo.png", "image/png")}
+STATIC = {"/logo.png": ("logo.png", "image/png"), "/favicon.png": ("logo.png", "image/png"),
+          # bundled fonts: exact-name whitelist only, so no path can escape ui/
+          "/fonts/plus-jakarta-sans-400.woff2": ("fonts/plus-jakarta-sans-400.woff2", "font/woff2"), "/fonts/plus-jakarta-sans-500.woff2": ("fonts/plus-jakarta-sans-500.woff2", "font/woff2"), "/fonts/plus-jakarta-sans-600.woff2": ("fonts/plus-jakarta-sans-600.woff2", "font/woff2"), "/fonts/plus-jakarta-sans-700.woff2": ("fonts/plus-jakarta-sans-700.woff2", "font/woff2"), "/fonts/plus-jakarta-sans-800.woff2": ("fonts/plus-jakarta-sans-800.woff2", "font/woff2"), "/fonts/jetbrains-mono-400.woff2": ("fonts/jetbrains-mono-400.woff2", "font/woff2"), "/fonts/jetbrains-mono-600.woff2": ("fonts/jetbrains-mono-600.woff2", "font/woff2")}
 _STATIC_CACHE = {}
 
 
@@ -1364,9 +1596,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(403, "forbidden", "text/plain")
             with open(os.path.join(UI_DIR, "index.html"), "r", encoding="utf-8") as f:
                 st = settings()
-                html = (f.read().replace("__TOKEN__", TOKEN).replace("__THEME__", st["theme"])
-                        .replace("__ACCENT__", st.get("accent", "crimson"))
-                        .replace("__MOTION__", "1" if st.get("motion", True) else "0"))
+                html = (f.read().replace("__TOKEN__", TOKEN).replace("__THEME__", _initial_theme(st))
+                        .replace("__APPEARANCE__", json.dumps(
+                            {k: st[k] for k in ("appearance_mode", "dark_theme", "light_theme")}))
+                        .replace("__MOTION__", "on" if st.get("motion", True) else "off"))
             return self.send(200, html, "text/html; charset=utf-8")
         if method == "GET" and u.path in STATIC:
             fn, ct = STATIC[u.path]

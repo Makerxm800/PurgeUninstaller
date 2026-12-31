@@ -8,22 +8,31 @@ Purge is a free, original software uninstaller for **Windows** (with a macOS ver
 
 No account. No cloud. No tracking. Purge runs locally on your computer in its own app window.
 
-![Purge dashboard](docs/screenshots/dashboard.png)
+<p align="center"><img src="docs/screenshots/hero.png" width="640" alt="Purge — uninstall it, leave nothing behind"></p>
 
-## What's new in 2.0.0
+<p align="center"><img src="docs/purge-showcase.gif" width="720" alt="Purge showcase"></p>
 
-Version 1 had a real problem, and 2.0.0 fixes it properly:
+Full showcase video: [docs/purge-showcase.mp4](docs/purge-showcase.mp4)
 
-- **Real installer.** Purge now installs like a normal program: real files in a real folder, a Start Menu shortcut, an optional desktop shortcut, an entry in Windows **Settings → Apps → Installed apps**, and a working uninstaller for Purge itself.
-- **No more disappearing act.** The old single-file build extracted itself to a temporary folder every time it launched and deleted that folder when it closed — so it looked like it vanished and left no installed files behind. That build is gone. Purge only ships as an installed folder now.
-- **No admin prompt at launch.** Purge starts like a normal app and asks for administrator rights only when a system-wide job actually needs them. Demanding admin on every launch was a big part of why v1 looked suspicious to Windows and antivirus tools.
-- **Step-by-step uninstall wizard:** Confirm → Uninstall → Scan → Review → Done, with a summary log at the end.
-- **New icon** — a shield with a check mark and sparkles, drawn for Purge.
-- **Junk Cleaner** (temporary files, broken shortcuts, empty folders) and a **Services** manager, both review-before-delete.
-- **Check for updates** in Settings — manual by default, it only asks GitHub if a newer release exists and opens the release page. It never downloads or installs anything by itself.
-- **Windows x64 and x86 builds** — the 32-bit build is for low-end and older laptops.
+## What's new in 2.1.0
 
-> **Honest note about warnings:** Purge is not code-signed yet, so Windows SmartScreen may still warn on first run ("Windows protected your PC" → **More info** → **Run anyway**). That warning is about the missing signature, not a virus detection. Code signing is the real cure and is planned; until then, all of the source code is here for anyone to read. We will never promise "no antivirus warnings" — no honest unsigned app can.
+- **Silent updates (Windows).** Settings → **Check for updates** shows what's new, then **Download & install silently** downloads the right installer for your PC, checks it against GitHub's size and fingerprint, installs it quietly, and reopens Purge. Settings, history and Undo backups stay. If anything fails, Purge stays open, tells you exactly why, and offers the normal installer or the download page. Portable copies are told honestly that there is nothing to upgrade in place, with an "install properly & update" option. An all-users install still needs one Windows permission prompt, and SmartScreen may still warn (see below) — Purge does not pretend otherwise. On macOS the check shows the release notes and opens the download page.
+- **Deep leftover removal.** The scan now hunts down everything a program left: updater/helper folders in AppData, publisher-nested registry keys, services, drivers, scheduled tasks, startup entries, shortcuts, firewall rules and right-click menu entries — not just a couple of files. Strong matches are ticked; risky or shared-looking ones start unticked and marked **Review**.
+- **Clear removal modes.** **Remove everything** (recommended), **Files & folders only**, or **Just uninstall** — in the wizard, in Force Uninstall, and as your default in Settings. No more mystery toggles, and nothing deletes without review.
+- **Undo list.** Removals are backed up (files and folders are quarantined, registry/startup/task/service/firewall entries are recorded), and the **Undo** page can bring them back. Things that honestly can't be undone — a program's own uninstaller, driver packages, items over 500 MB — are labelled **Can't undo** with the reason.
+- **Dark, Light or Device — then a theme name.** Settings → Appearance starts with the mode: **Dark** (dark mode, always), **Light** (light mode, always) or **Device** (follows your system). Below it, one optional **Style** list with everything together: Midnight, Aurora, Ocean, Violet Night, Ember, Graphite, Sunset, Daylight, Paper and Ice — the newest three are tagged **NEW** (layered surfaces, tinted borders, readable text, no flat black with grey borders). Clicking a style applies it straight away and the mode follows it. Your chosen dark style and light style are both remembered, so Device switches between exactly those two. Everything previews for real, applies on click, and is saved straight away.
+- **New font across the whole app.** Every screen now uses **Plus Jakarta Sans** (paths and registry keys use **JetBrains Mono**), bundled with the app so it looks the same offline on Windows and macOS — no font downloads, nothing fetched from the internet. Both fonts are open-license (SIL Open Font License 1.1; see `ui/fonts/OFL-*.txt`) and are credited to their authors below — they are not original to Purge.
+- **New icon and remade controls.** An app window dissolving into particles over a sweep arc. Toggles and buttons have proper hover, press and focus states in every theme.
+- **Real installer, no admin at launch** (from 2.0.0): real files in a real folder, Start Menu shortcut, an entry in Windows **Settings → Apps → Installed apps**, a working uninstaller for Purge itself, and administrator rights only when a system-wide job needs them.
+
+**Coming soon** (planned, not in this version yet — they show in the app tagged **Coming soon** and do not run anything today):
+
+- **Outdated apps** — see which programs have a newer version
+- **Disk space map** — see what is taking up your space
+- **Scheduled cleanup** — clean junk automatically on a schedule
+- **Duplicate finder** — find copies of the same file
+
+> **Honest note about warnings:** Purge is not code-signed yet, so Windows SmartScreen may warn on first run and on a downloaded update installer ("Windows protected your PC" → **More info** → **Run anyway**). That warning is about the missing signature, not a virus detection. Code signing is the real cure and is planned; until then, all of the source code is here for anyone to read. We will never promise "no antivirus warnings" — no honest unsigned app can.
 
 ## Features
 
@@ -36,7 +45,8 @@ Version 1 had a real problem, and 2.0.0 fixes it properly:
   - **macOS:** `/Applications`, your own `~/Applications`, Mac App Store, Homebrew casks and formulae
 - Search by name or publisher, filter by source, sort by name/size/date, export the list to CSV
 - Click a program for a details panel: version, size, install location, registry entry, website
-- **Uninstall wizard:** Confirm → the program's own uninstaller runs → leftover scan → you review a checklist → Done with a summary log
+- **Uninstall wizard:** Confirm (pick a removal mode) → the program's own uninstaller runs → leftover scan → you review a checklist → Done with a summary log
+- **Removal modes:** **Remove everything**, **Files & folders only** (registry, services and tasks are not even scanned), or **Just uninstall**
 - Uninstall one program, or select several and remove them in one batch
 - Quiet uninstall for programs that support it (Windows); on macOS the app is moved to the Trash, or removed with `brew uninstall --cask --zap`
 - Optional restore point before uninstalling (Windows, in Settings)
@@ -63,7 +73,13 @@ After an uninstall, Purge searches for what was left behind:
 
 ![Review leftovers](docs/screenshots/wizard-review.png)
 
-Results are grouped, with counts and sizes. Tick or untick single items or whole groups, or use **Recommended / All / None**. Risky items (driver packages, shared-looking services, kernel extensions) are **unticked by default** and marked **Review**. Automatic cleanup is available in Settings but off by default — reviewing first is the safe way.
+Results are grouped, with counts and sizes. Tick or untick single items or whole groups, or use **Recommended / All / None**. Risky items (driver packages, shared-looking services, kernel extensions) are **unticked by default** and marked **Review**. Nothing is deleted without your review — there is no automatic cleanup.
+
+### Undo
+
+![Undo list](docs/screenshots/undo.png)
+
+Every removal is recorded on the **Undo** page: what was removed, when, how, and whether it can come back. Files, folders and shortcuts are quarantined in a backup area; registry keys and values, startup entries, scheduled tasks, services and firewall rules are recorded so they can be recreated. Restoring never overwrites — if something is back in the way, the restored copy lands next to it. Items that can't be brought back (a program's own uninstaller, driver packages, anything over the 500 MB backup cap, cleared backups) say **Can't undo** and why. The backup can be turned off in Settings, and cleared per removal or all at once.
 
 ### Force Uninstall
 
@@ -94,7 +110,7 @@ See what launches at login, switch items on or off, or remove them completely. W
 
 ### History
 
-A log of everything Purge removed — uninstalls, leftover cleanups, junk cleanups, service changes — so you always know what happened.
+A log of everything Purge removed — uninstalls, leftover cleanups, junk cleanups, service changes — so you always know what happened. The **Undo** page next to it is where removals can be brought back.
 
 ### Windows Updates / macOS updates
 
@@ -105,15 +121,16 @@ A log of everything Purge removed — uninstalls, leftover cleanups, junk cleanu
 
 ![Settings](docs/screenshots/settings.png)
 
-- 8 themes: Midnight, Aurora, Ocean, Violet Night, Ember, Light, Paper, and Match system (follows light/dark mode)
+- Appearance in Settings, in order: first the mode — **Dark** (dark mode, always), **Light** (light mode, always) or **Device** (follows your system's light/dark setting live) — then **Style** (optional), one list with everything together: Midnight, Aurora, Ocean, Violet Night, Ember, Graphite, Sunset, Daylight, Paper and Ice (Graphite, Sunset and Ice are tagged **NEW**), each with layered surfaces, tinted borders and readable secondary text. Clicking a style applies it and the mode follows it (in Device mode it is remembered for that side of the system setting). The style in use right now is badged **In use**; your other pick stays **Selected** for when the mode or your system flips. Clicking a mode or a style applies it everywhere instantly and saves it — no Save button needed for appearance
 
-![Programs in the Light theme](docs/screenshots/programs-light.png)
+![Programs in Daylight, a light style](docs/screenshots/programs-light.png)
 
 - Smooth animations on or off, compact program list
 - Show the uninstall wizard first, or start straight away
-- Advanced scan after uninstalling, and automatic cleanup (off by default)
+- Default removal mode: Remove everything, Files & folders only, or Just uninstall
+- Back up removals for Undo (on by default)
 - Create a restore point before uninstalling or aggressive cleanup (Windows)
-- **Check for updates** button, plus an optional automatic check at startup (off by default; it only asks GitHub and never installs anything)
+- **Check for updates** with release notes and, on Windows, **Download & install silently**: Purge downloads the installer for your PC's architecture, verifies its size and GitHub fingerprint, installs quietly and reopens — settings and Undo backups stay, and any failure leaves Purge open with the exact reason plus a normal-installer/download-page fallback. Optional automatic check at startup (off by default) only shows a notice; installing always waits for your click. On macOS the button opens the download page
 - Settings are saved locally and survive reinstalling
 
 ### Shortcuts
@@ -129,14 +146,14 @@ Purge has **no file shredder**. Securely overwriting files cannot be done honest
 ### Windows
 
 1. Go to the [Releases page](https://github.com/Makerxm800/PurgeUninstaller/releases) and download the installer for your PC:
-   - `Purge-Setup-2.0.0-x64.exe` — almost every PC
-   - `Purge-Setup-2.0.0-x86.exe` — 32-bit Windows / low-end laptops
+   - `Purge-Setup-2.1.0-x64.exe` — almost every PC
+   - `Purge-Setup-2.1.0-x86.exe` — 32-bit Windows / low-end laptops
 2. Run it. By default Purge installs just for you (no administrator prompt) into `%LOCALAPPDATA%\Programs\Purge`; the installer also offers "install for all users" into Program Files.
 3. Launch Purge from the Start Menu (or the desktop shortcut, if you ticked it).
 
 To remove Purge itself: **Settings → Apps → Installed apps → Purge → Uninstall**, or Start Menu → **Uninstall Purge**. Your Purge settings in `%APPDATA%\Purge` are kept in case you reinstall; delete that folder too if you want everything gone.
 
-A portable zip (`Purge-x64-portable.zip`) is also attached to each release for people who prefer no installer — unzip the whole folder and run `Purge.exe` from inside it. Keep the folder together; `Purge.exe` needs the files next to it.
+A portable zip (`Purge-x64-portable.zip`) is also attached to each release for people who prefer no installer — unzip the whole folder and run `Purge.exe` from inside it. Keep the folder together; `Purge.exe` needs the files next to it. Portable copies can't silent-update in place (there is no install to upgrade); Purge says so and offers to install properly instead.
 
 ### macOS
 
@@ -148,9 +165,9 @@ A portable zip (`Purge-x64-portable.zip`) is also attached to each release for p
 
 - **Review before delete.** Nothing is removed without your confirmation, and risky items start unticked.
 - **Protected areas.** Windows system folders, your personal folders (Desktop, Documents, Downloads…), system-critical registry keys and services, and Purge's own files are blocked from deletion.
-- **Backups.** Registry/preference cleaning saves a backup first; restore points are available before uninstalls and aggressive cleanup.
+- **Backups.** Removals are backed up for the Undo page; registry/preference cleaning saves a backup first; restore points are available before uninstalls and aggressive cleanup.
 - **Honest failures.** If an uninstaller is missing or a program refuses to go, Purge tells you and offers Force Uninstall instead of pretending it worked.
-- **Private by design.** No account, no telemetry, no tracking. The only network use is the update check you ask for (or opt into), which asks GitHub for the latest release number.
+- **Private by design.** No account, no telemetry, no tracking. The only network use is updates: the check you ask for (or opt into) asks GitHub for the latest release, and the installer is only downloaded from this repository's GitHub release when you click install — its name, size and fingerprint are verified before anything runs.
 - **No packing or obfuscation.** The exe is a plain PyInstaller folder build with its icon and version information embedded, so antivirus tools can see exactly what it is.
 
 Purge changes system settings, so read each list before you click remove. Use it at your own risk.
@@ -195,7 +212,7 @@ Or by hand: `python3 -m pip install pyinstaller pywebview && python3 -m PyInstal
 python -m unittest discover -s tests -v
 ```
 
-The tests cover the safety rules (protected registry keys, junk path guard, critical services), uninstall command building, settings defaults, the update check and demo mode. They run on Linux and Windows and never delete anything real.
+The tests cover the safety rules (protected registry keys, junk path guard, critical services), uninstall command building, settings defaults, deep leftover removal, the Undo list, themes, the silent updater (asset validation, verified download, exact installer flags, portable/failure fallbacks — all mocked, no real download or install) and demo mode. They run on Linux and Windows and never delete anything real.
 
 ### Project layout
 
@@ -204,6 +221,7 @@ purge.py             Windows backend: scanning, uninstalling, registry, services
 purge_mac.py         macOS backend: the same contract, using Applications/Homebrew/launchd
 ui/index.html        The whole interface, shared by both platforms (HTML, CSS, JS in one file)
 ui/logo.png          App logo shown in the sidebar
+ui/fonts/            Bundled Plus Jakarta Sans + JetBrains Mono (woff2) and their OFL licenses
 assets/              Icon source (SVG) plus PNG sizes and the .ico
 Purge.spec           Windows build recipe (installed-folder build)
 Purge-mac.spec       macOS build recipe: Purge.app
@@ -211,7 +229,8 @@ installer/Purge.iss  Windows installer script (Inno Setup)
 version.txt          Version info embedded in Purge.exe
 purge.ico            Windows app icon
 tests/               Unit tests
-docs/screenshots/    Screenshots used in this README
+docs/screenshots/    Screenshots used in this README (hero.png is the 1:1 product shot)
+docs/purge-showcase.mp4 / .gif  Short showcase video
 site/index.html      Landing page
 .github/workflows/   GitHub builds Windows x64/x86 installers and the macOS app
 CPP-NOTES.md         Why the exe is not written in C++
@@ -220,7 +239,7 @@ CPP-NOTES.md         Why the exe is not written in C++
 ## FAQ
 
 **Does Purge need internet?**
-No. It scans and cleans locally. The only exception is the update check, which you control.
+No. It scans and cleans locally. The only exception is updates, which you control: checking asks GitHub for the latest release, and downloading only happens when you click install.
 
 **Why does Windows warn when I install it?**
 Purge isn't code-signed yet, so SmartScreen warns about any new unsigned app. Click **More info → Run anyway** if you downloaded it from this repository's Releases page. Signing is the planned fix.
@@ -247,6 +266,8 @@ Found a bug or have an idea? Open an **Issue** and include what you were doing, 
 ## License
 
 Purge is free and open source under the [MIT License](LICENSE). You can use, copy, modify, and share it, as long as the copyright and permission notices stay in place. It comes with no warranty — see the LICENSE file for the full text.
+
+The bundled fonts are not part of that MIT grant: **Plus Jakarta Sans** (Copyright 2020 The Plus Jakarta Sans Project Authors) and **JetBrains Mono** (Copyright 2020 The JetBrains Mono Project Authors) are used under the SIL Open Font License 1.1. Their license texts ship with the app in `ui/fonts/OFL-PlusJakartaSans.txt` and `ui/fonts/OFL-JetBrainsMono.txt`.
 
 ---
 

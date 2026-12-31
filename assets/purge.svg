@@ -1,19 +1,63 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Purge — uninstall it, leave nothing behind</title>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#123a4a"/>
-      <stop offset="0.55" stop-color="#0b5e63"/>
-      <stop offset="1" stop-color="#0a8a6d"/>
+    <linearGradient id="bg" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#04241f"/>
+      <stop offset="0.52" stop-color="#065f57"/>
+      <stop offset="1" stop-color="#0a9678"/>
     </linearGradient>
-    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+    <radialGradient id="glow" cx="0.82" cy="0.12" r="0.75">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#22d3ee" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#d7f5ec"/>
+      <stop offset="1" stop-color="#d9f6ec"/>
     </linearGradient>
+    <linearGradient id="sweep" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <!-- the app tile dissolving: square bites taken out of its right edge -->
+    <mask id="dissolve">
+      <rect x="0" y="0" width="512" height="512" fill="#fff"/>
+      <rect x="300" y="132" width="52" height="52" fill="#000"/>
+      <rect x="322" y="196" width="40" height="40" fill="#000"/>
+      <rect x="296" y="252" width="58" height="58" fill="#000"/>
+      <rect x="326" y="322" width="36" height="36" fill="#000"/>
+      <rect x="312" y="150" width="34" height="34" fill="#000"/>
+      <rect x="282" y="300" width="26" height="26" fill="#000"/>
+    </mask>
   </defs>
-  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)"/>
-  <path d="M256 72 L392 124 V252 C392 354 332 424 256 454 C180 424 120 354 120 252 V124 Z" fill="url(#shield)"/>
-  <path d="M256 104 L362 144 V250 C362 334 316 392 256 418 C196 392 150 334 150 250 V144 Z" fill="none" stroke="#0b7a6e" stroke-width="10" opacity="0.35"/>
-  <path d="M186 258 L236 310 L332 202" fill="none" stroke="#0b5e63" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M404 84 l10 30 30 10 -30 10 -10 30 -10 -30 -30 -10 30 -10 Z" fill="#ffc94d"/>
-  <path d="M96 150 l7 21 21 7 -21 7 -7 21 -7 -21 -21 -7 21 -7 Z" fill="#ffe1a1"/>
+
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#glow)"/>
+
+  <!-- sweep arc: the clean-up stroke passing under the app -->
+  <path d="M84 398 C190 448 330 438 428 344" fill="none" stroke="url(#sweep)"
+        stroke-width="36" stroke-linecap="round"/>
+
+  <!-- the app tile, mid-dissolve -->
+  <g mask="url(#dissolve)">
+    <rect x="100" y="122" width="232" height="238" rx="46" fill="url(#tile)"/>
+    <path d="M100 168 V168 a46 46 0 0 1 46-46 h140 a46 46 0 0 1 46 46 v10 H100 Z" fill="#0b5e63"/>
+    <circle cx="140" cy="150" r="11" fill="#5eead4"/>
+    <circle cx="172" cy="150" r="11" fill="#ffffff" opacity="0.85"/>
+    <circle cx="204" cy="150" r="11" fill="#22d3ee" opacity="0.9"/>
+    <circle cx="150" cy="226" r="24" fill="#0a8a6d"/>
+    <rect x="190" y="210" width="92" height="30" rx="15" fill="#0b5e63"/>
+    <rect x="132" y="278" width="152" height="26" rx="13" fill="#9fd8c9"/>
+    <rect x="132" y="318" width="106" height="26" rx="13" fill="#c3eadd"/>
+  </g>
+
+  <!-- leftover particles streaming away, shrinking as they go -->
+  <rect x="356" y="118" width="46" height="46" rx="11" fill="#5eead4" transform="rotate(14 379 141)"/>
+  <rect x="392" y="196" width="36" height="36" rx="9" fill="#ffffff" opacity="0.92" transform="rotate(-10 410 214)"/>
+  <rect x="366" y="262" width="30" height="30" rx="8" fill="#22d3ee" opacity="0.9" transform="rotate(18 381 277)"/>
+  <rect x="420" y="118" width="26" height="26" rx="7" fill="#a7f3d0" opacity="0.85" transform="rotate(-16 433 131)"/>
+  <rect x="428" y="262" width="20" height="20" rx="6" fill="#5eead4" opacity="0.7" transform="rotate(12 438 272)"/>
+  <circle cx="452" cy="196" r="10" fill="#ffffff" opacity="0.75"/>
+  <circle cx="404" cy="322" r="8" fill="#a7f3d0" opacity="0.65"/>
+  <circle cx="462" cy="96" r="7" fill="#22d3ee" opacity="0.8"/>
 </svg>
