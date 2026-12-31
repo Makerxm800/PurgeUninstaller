@@ -33,10 +33,10 @@ jobs:
             arch: x86_64
     steps:
       - name: Check out the code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -83,14 +83,14 @@ jobs:
 
       - name: Save the build log
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: Purge-macos-build-log-${{ matrix.arch }}
           path: mac-build.log
           if-no-files-found: ignore
 
       - name: Keep the app as a downloadable file
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: Purge-macOS-${{ matrix.arch }}
           path: dist/Purge-macOS-${{ matrix.arch }}.zip

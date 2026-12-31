@@ -31,8 +31,8 @@ jobs:
     # safety rules, settings and update check are tested here on every push.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Run unit tests
@@ -58,10 +58,10 @@ jobs:
             inno-define: ARCH_X86
     steps:
       - name: Check out the code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Python (${{ matrix.arch }})
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           architecture: ${{ matrix.python-arch }}
@@ -104,14 +104,14 @@ jobs:
 
       - name: Save the build log
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: Purge-build-log-${{ matrix.arch }}
           path: build.log
           if-no-files-found: ignore
 
       - name: Keep the installer as a downloadable file
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: Purge-windows-${{ matrix.arch }}
           path: |
